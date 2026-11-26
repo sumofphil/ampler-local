@@ -1,2 +1,65 @@
-# ampler-local
-Ampler Local – unabhängige Offline-Android-App
+# Ampler Local 0.2.0
+
+Lokale Android-App für ältere Ampler-Räder mit Comodule-Bluetooth. Diese Version erweitert die persönliche Offline-App für den Stellar 2020 mit Controller 190220 und Modultyp 127. Die App braucht im Betrieb weder ein Konto noch eine Internetverbindung.
+
+## Installieren
+
+Die APK auf dem Android-Handy öffnen und **Aktualisieren** wählen. Android 8 oder neuer wird benötigt. Paketname und Signierzertifikat entsprechen Version 0.1.2. Der Updatepfad erhält die gespeicherte Verbindung. Das Original von Ampler hat einen eigenen Paketnamen.
+
+Unter **Rad** das Fahrrad einschalten und über die gespeicherte Schaltfläche oder die Suche verbinden. Für die Suche benötigt die App auf Android 12 und neuer die Berechtigung „Geräte in der Nähe“. Unter Android 8–11 sind Standortberechtigung und eingeschaltete Standortdienste für die Bluetooth-Suche erforderlich.
+
+## Die vier Ansichten
+
+| Ansicht | Funktionen |
+|---|---|
+| Rad | Akkustand, geschätzte persönliche Reichweite, Geschwindigkeit, Kilometerstand, Spannung, Temperatur, Strom, Leistung, Licht und Unterstützungsstufen. Das technische Verbindungsprotokoll lässt sich kopieren oder über die Dateiauswahl exportieren. |
+| Profile | Normal und Boost auslesen, anpassen, als benannte Vorlagen speichern und auf das Fahrrad übertragen. |
+| Fahrten | Aufzeichnung mit Auto-Pause und optionaler GPS-Route. Gespeicherte Fahrten enthalten Zeit, Entfernung, Verbrauch und Diagramme. Zwei Fahrten lassen sich vergleichen. Für Fahrten mit gültigen GPS-Punkten steht ein GPX-Export bereit. |
+| Werkstatt | Fehlerbits lesen und quittieren, Arbeiten und km-Intervalle eintragen, das unbekannte Feld 1567 lesen, Drehmomentsensor kalibrieren und Software-Neustart anfordern. |
+
+### Fahrprofile
+
+Nach Anmeldung und erfolgreicher Controllerabfrage liest die App beide Stufen aus. Für Modul 127 stehen je Stufe 10–25 km/h, 100–250 W und 50–150 % zur Verfügung. Normal und Boost liegen gemeinsam in den ersten sechs Bytes von Feld 1559. Der Editor berücksichtigt die in der Original-App für den Modultyp hinterlegte Skalierung.
+
+„Vorlagen öffnen“ lädt den Entwurf in den Editor. Erst „Beide Stufen aufs Rad übertragen“ ändert Einstellungen am Fahrrad. Die App liest den aktuellen Stand erneut und bricht bei einer zwischenzeitlichen Änderung ab. Sie speichert vor dem Schreiben die Vorlage **Vor letzter Änderung**, übernimmt unveränderte Bytes einschließlich zusätzlicher Rahmenbytes aus der Live-Antwort und liest das Ergebnis vom Rad zurück. Der bestätigte oder abweichende Iststand erscheint im Editor. Die automatische Sicherung lässt sich wie jede Vorlage laden und zurückspielen. Eigene Vorlagen bleiben je Rad und Modultyp gespeichert.
+
+Stufe 0 schaltet ab Controller 170106 die Unterstützung aus. Das Licht ist separat bedienbar. Die App prüft den vom Fahrrad zurückgelesenen Schaltzustand.
+
+### Fahrten und Diagramme
+
+Im verbundenen Zustand unter **Fahrten** die Aufzeichnung starten. Ohne gewählte Route stammen die Fahrdaten vom Fahrrad. Für eine Route zusätzlich die GPS-Option aktivieren und präzisen Standort erlauben. Die App nutzt dafür den GPS-Empfänger des Handys. Die laufende Aufzeichnung funktioniert mit gesperrtem Display und kann über die App oder die Android-Benachrichtigung beendet werden. Ohne gestartete Fahrt endet die Verbindung beim Verlassen der App.
+
+Die App tastet die zuletzt empfangenen, zeitlich gültigen Messwerte während einer Fahrt alle zwei Sekunden ab. Unter 1 km/h pausiert die Fahrzeit. Die Strecke stammt bevorzugt aus Differenzen des Kilometerzählers. Bei fehlenden oder unplausiblen Zählerdifferenzen nutzt die App die Geschwindigkeit. Die Energie wird aus Spannung mal Strom über die Messzeit integriert, auch im Stand, falls Verbrauch messbar ist. Für Wh/km zählt die Strecke mit gültiger elektrischer Messung. Unterbrechungen und Messabdeckung werden ausgewiesen. Eine laufende Fahrt versucht nach Verbindungsverlust das gleiche Rad erneut zu erreichen. Nach Prozessende bleibt die Fahrt bis zum letzten gespeicherten Messpunkt erhalten.
+
+Für die persönliche Reichweitenschätzung zählt die tatsächlich gefahrene Strecke je verbrauchtem Prozentpunkt. Die erste geeignete Vergleichsfahrt muss mindestens 1 km und 3 Prozentpunkte umfassen. Die App verwendet beendete Fahrten dieses Rads mit durchgehender Messung und ohne erkannten Ladevorgang. Die Schätzung ändert sich mit dem aktuellen Akkustand.
+
+Eine gespeicherte Fahrt antippen. Die Diagramme zeigen Geschwindigkeit, Leistung und Spannung über der Strecke ab Fahrtbeginn. „Vergleichen“ legt eine zweite Fahrt darüber. Der Modusvergleich mittelt Leistung und Spannung je Geschwindigkeitsbereich getrennt für Normal und Boost. Die App zeichnet GPS-Punkte bei Bewegung mit brauchbarer Positionsgenauigkeit auf und trennt GPX-Abschnitte an Pausen und Empfangslücken.
+
+### Wartungsbuch und Diagnose
+
+Das Register DDDD liefert die Fehlerbits. Die Original-App kennt 20 Bedeutungen und verwendet die Diagnose ab Controller 180412. Weitere gesetzte Bits erscheinen mit Nummer. Neu beobachtete Befunde und durch die grüne LED bestätigte Kalibrierungen werden mit Zeit und verfügbarem Kilometerstand ins Wartungsbuch übernommen. Vor einem manuellen Zurücksetzen prüft und sichert die App den aktuellen Befund. Anschließend liest sie das Register erneut. Die Oberfläche zeigt auch weiterhin gesetzte Fehler an.
+
+Unter **Arbeit eintragen** Bezeichnung und optional Notiz, Kilometerstand und Wiederholungsintervall erfassen. Beim Erreichen der Kilometergrenze erscheint die Arbeit im Wartungsbuch als fällig. Bei erteilter Berechtigung wird außerdem lokal benachrichtigt, wenn die App den Kilometerstand erhält. „Als erledigt eintragen“ beginnt das nächste Intervall am zuletzt erfassten Stand.
+
+Feld 1567 liefert in der Werkstattansicht auf ausdrücklichen Abruf die Länge und Hex-Bytes. Die Bedeutung der Daten ist unbekannt. Die App bietet für dieses Feld ausschließlich einen Lesezugriff.
+
+Für die Drehmomentsensor-Kalibrierung das Rad ruhig abstellen, die Pedale entlasten und die linke Kurbel waagerecht nach vorn ausrichten. Nach dem Start die grüne LED abwarten und den Abschluss in der App bestätigen. Beim Software-Neustart werden laut Hersteller Einstellungen zurückgesetzt und das Rad schaltet sich aus. Anschließend am Rahmenknopf einschalten und neu verbinden. Beide Aktionen verlangen eine Bestätigung. [Ampler-Handbuch](https://assets.ampler.bike/fd/DE_CurtStoutStellar_2021_V3.0.pdf)
+
+## Speicherung
+
+Die App speichert Fahrradzuordnung, Vorlagen, Fahrten, optionale GPS-Punkte und Wartungseinträge privat auf dem Handy. Das technische Verbindungsprotokoll liegt im Arbeitsspeicher. Die installierte App enthält keine Internetberechtigung. Die exportierte TXT- oder GPX-Datei landet am vom Benutzer gewählten Speicherort. „Rad vergessen“ löst die lokale Verbindungszuordnung. Bei erneuter Verbindung desselben Rads steht sein Archiv wieder zur Verfügung.
+
+## Bauen und prüfen
+
+Linux x86_64, Python 3 und Java ab 17 mit keytool werden benötigt. Der erste Build lädt die gepinnten Android-Buildwerkzeuge und ECJ, prüft ihre SHA-256-Summen und legt sie unter `.toolchain` ab.
+
+```bash
+python3 tools/build.py
+python3 tools/build.py --offline
+```
+
+Der Build führt beide JVM-Testsuiten aus, kompiliert Java gegen API 35, erstellt die Ressourcen und DEX-Datei, richtet die APK aus und prüft ihre Signatur. Die Ergebnisse liegen unter `build/Ampler_Local_0.2.0.apk` und `build/SHA256SUMS.txt`.
+
+Ein separater Android-Instrumentierungstest steht unter `tests/android/DeviceFlows.java`. Er ist für einen leeren Emulator vorgesehen und erstellt dort Beispieldaten. `python3 tools/build_device_tests.py` erzeugt nach dem App-Build eine eigene Test-APK in `build/device-tests/tests.apk`. Diese Installationsdatei gehört ausschließlich zum Test. Die ausgelieferte App enthält keinen Einspeisepfad für simulierte Fahrdaten des Tests.
+
+Für Updates der persönlichen Entwicklungsfassung wird der bestehende private Signierschlüssel `signing/local-development.p12` benötigt. Dieser bleibt außerhalb des Repositorys. Ohne diesen Schlüssel erzeugt der Build einen neuen Entwicklungsschlüssel. Der Quellcode einschließlich Grafiken ist eigenständig. Die Lizenz steht in `LICENSE`.

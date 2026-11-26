@@ -1,0 +1,12 @@
+/.toolchain/
+/build/
+/signing/
+*.apk
+*.p12
+*.jks
+*.keystore
+__pycache__/
+*.pyc
+*.gpx
+*.log
+local.properties
