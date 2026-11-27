@@ -1,0 +1,703 @@
+package de.philipp.amplerlocal;
+
+import android.annotation.SuppressLint;
+import android.bluetooth.BluetoothAdapter;
+import android.bluetooth.BluetoothDevice;
+import android.bluetooth.BluetoothGatt;
+import android.bluetooth.BluetoothGattCallback;
+import android.bluetooth.BluetoothGattCharacteristic;
+import android.bluetooth.BluetoothGattDescriptor;
+import android.bluetooth.BluetoothGattService;
+import android.bluetooth.BluetoothManager;
+import android.bluetooth.BluetoothProfile;
+import android.bluetooth.BluetoothStatusCodes;
+import android.bluetooth.le.BluetoothLeScanner;
+import android.bluetooth.le.ScanCallback;
+import android.bluetooth.le.ScanRecord;
+import android.bluetooth.le.ScanResult;
+import android.bluetooth.le.ScanSettings;
+import android.content.Context;
+import android.content.SharedPreferences;
+import android.os.Build;
+import android.os.Handler;
+import android.os.Looper;
+import java.util.ArrayList;
+import java.util.Arrays;
+import java.util.LinkedHashMap;
+import java.util.Locale;
+import java.util.Map;
+import java.util.UUID;
+
+@SuppressLint("MissingPermission")
+@SuppressWarnings("deprecation")
+public final class BleClient {
+    public interface Listener {
+        void onState(String state, String detail, boolean ready);
+        void onDevices(ArrayList<FoundDevice> devices, boolean scanning);
+        void onMetric(String id, double value);
+        void onFirmware(String value);
+        void onMaintenance(String message);
+        void onLog(String line);
+        void onDiagnosticSession();
+        void onDiagnosticEnd();
+        void onSignalStrength(int rssi);
+        void onProfile(byte[] frame,int module);
+        void onTools();
+        boolean backupProfile(byte[] frame, int module);
+        boolean onFaultMask(byte[] mask, boolean beforeClear);
+        void onCalibrationConfirmed();
+    }
+    public static final class FoundDevice {
+        public final BluetoothDevice device;
+        public final String name;
+        public final int rssi;
+        FoundDevice(BluetoothDevice device, String name, int rssi) {
+            this.device=device; this.name=name; this.rssi=rssi;
+        }
+    }
+    private final Context context;
+    private final Listener listener;
+    private final Handler handler = new Handler(Looper.getMainLooper());
+    private final BluetoothAdapter adapter;
+    private final SharedPreferences preferences;
+    private final SerialQueue queue;
+    private final SerialQueue.Scheduler scheduler;
+    private final Map<String, FoundDevice> devices = new LinkedHashMap<>();
+    private BluetoothLeScanner scanner;
+    private BluetoothGatt gatt;
+    private boolean scanning;
+    private boolean showAll;
+    private boolean ready;
+    private int session;
+    private boolean stopped = true;
+    private boolean stateWasReady;
+    private BluetoothDevice targetDevice;
+    private String targetName;
+    private int recoveryAttempt;
+    private boolean initializing;
+    private boolean firmwareProbeWorked;
+    private Integer controllerFirmware;
+    private int module = -1;
+    private boolean loadingController;
+    private long nextControllerProbe;
+    private long nextRssi, nextFaultRead;
+    private boolean skipRssi, scanSession;
+    private byte[] profileFrame, faults;
+    private boolean extraBusy, writingProfiles, clearingFaults;
+    private int profileRevision;
+    private String profileMessage = "Zum Auslesen das Fahrrad verbinden.";
+    private String faultMessage = "Noch kein Befund ausgelesen.";
+    private String probeMessage = "Noch kein Messwert.";
+    private final MaintenanceSession maintenance=new MaintenanceSession();
+    private final Runnable endScan = () -> stopScan();
+    private final Runnable poll = new Runnable() {
+        @Override public void run() {
+            if (!ready || gatt == null || maintenance.busy()) return;
+            if (!extraBusy && queue.isIdle()) refresh();
+            handler.postDelayed(this, 5000);
+        }
+    };
+
+    public BleClient(Context context, Listener listener) {
+        this.context=context.getApplicationContext(); this.listener=listener;
+        BluetoothManager manager=(BluetoothManager) context.getSystemService(Context.BLUETOOTH_SERVICE);
+        adapter=manager == null ? null : manager.getAdapter();
+        preferences=context.getSharedPreferences("local_bike",Context.MODE_PRIVATE);
+        scheduler=(task,ms) -> {
+            handler.postDelayed(task,ms); return () -> handler.removeCallbacks(task);
+        };
+        queue=new SerialQueue(scheduler, key -> {
+            String error="Zeitüberschreitung bei " + key;
+            if (maintenance.restartDispatched()) { finishRestart(false,error); return; }
+            if (!recoverBootstrap(error)) fail(error + ". Bitte erneut verbinden.");
+        },8000,120);
+        log("Ampler Local 0.2.1 · Android " + Build.VERSION.RELEASE + " (API " + Build.VERSION.SDK_INT + ")");
+        log("Lokaler Betrieb · keine Internetberechtigung · kein Konto");
+    }
+    public boolean available() { return adapter != null; }
+    public boolean enabled() {
+        try { return adapter != null && adapter.isEnabled(); }
+        catch (SecurityException e) { return false; }
+    }
+    public boolean connecting() { return !stopped && gatt!=null && !ready; }
+    public boolean isReady() { return ready; }
+    public boolean maintenanceBusy() { return maintenance.busy() || extraBusy; }
+    public boolean zeroSupported() { return ready && controllerFirmware != null && controllerFirmware >= 170106; }
+    private boolean property(String id,int required) {
+        BluetoothGattCharacteristic c=characteristic(Protocol.METRICS,Protocol.uuid(id));
+        return c!=null && (c.getProperties() & required)==required;
+    }
+    public boolean profilesAvailable() { return ready && module>=0 && property("1559",BluetoothGattCharacteristic.PROPERTY_READ); }
+    public boolean profilesWritable() { return profilesAvailable() && property("1559",BluetoothGattCharacteristic.PROPERTY_WRITE); }
+    public boolean faultsAvailable() { return ready && controllerFirmware!=null && controllerFirmware>=180412
+        && property("1564",BluetoothGattCharacteristic.PROPERTY_WRITE) && property("155f",BluetoothGattCharacteristic.PROPERTY_READ); }
+    public boolean clearAvailable() { return faultsAvailable() && property("1556",BluetoothGattCharacteristic.PROPERTY_WRITE); }
+    public boolean probeAvailable() { return ready && property("1567",BluetoothGattCharacteristic.PROPERTY_READ); }
+    public int module() { return module; }
+    public int profileRevision() { return profileRevision; }
+    public byte[] profile() { return profileFrame==null ? null : profileFrame.clone(); }
+    public byte[] faultMask() { return faults==null ? null : faults.clone(); }
+    public String profileMessage() { return profileMessage; }
+    public String faultMessage() { return faultMessage; }
+    public String probeMessage() { return probeMessage; }
+    public boolean waitingForCalibrationLed() { return maintenance.waitingForLed(); }
+    private boolean maintenanceSupported(MaintenanceSession.Action action) {
+        BluetoothGattCharacteristic c=characteristic(Protocol.METRICS,Protocol.uuid("1556"));
+        return ready && !maintenanceBusy() && MaintenanceSession.supported(action,controllerFirmware)
+            && c!=null && (c.getProperties() & (BluetoothGattCharacteristic.PROPERTY_WRITE | BluetoothGattCharacteristic.PROPERTY_WRITE_NO_RESPONSE))!=0;
+    }
+    public boolean canRestart() { return maintenanceSupported(MaintenanceSession.Action.RESTART); }
+    public boolean canCalibrate() { return maintenanceSupported(MaintenanceSession.Action.CALIBRATE); }
+    public String lastName() { return preferences.getString("name","Mein Ampler"); }
+    public String lastAddress() { return preferences.getString("address",null); }
+    public void forget() { preferences.edit().clear().apply(); }
+    public void log(String message) { listener.onLog(message); }
+    private void state(String title,String detail) { listener.onState(title,detail,ready); }
+    public void scan(boolean all) {
+        stopScan(); disconnect(false); showAll=all; devices.clear();
+        listener.onDiagnosticSession(); scanSession=true;
+        if (!enabled()) { state("Bluetooth fehlt","Bitte Bluetooth einschalten und die Berechtigungen erteilen."); return; }
+        try {
+            scanner=adapter.getBluetoothLeScanner();
+            if (scanner==null) { state("Suche nicht möglich","Bluetooth-Scanner ist nicht verfügbar."); return; }
+            scanning=true;
+            scanner.startScan(null,new ScanSettings.Builder().setScanMode(ScanSettings.SCAN_MODE_LOW_LATENCY).build(),scanCallback);
+            listener.onDevices(new ArrayList<>(devices.values()),true);
+            state("Fahrrad suchen","Rad einschalten und das Handy in die Nähe halten.");
+            log("BLE-Suche gestartet" + (all ? " (alle Geräte)" : " (Ampler/Comodule)"));
+            handler.postDelayed(endScan,15000);
+        } catch (RuntimeException e) {
+            scanning=false;
+            state("Suche fehlgeschlagen",e.getClass().getSimpleName() + ": " + e.getMessage());
+            listener.onDevices(new ArrayList<>(devices.values()),false);
+        }
+    }
+    public void stopScan() {
+        handler.removeCallbacks(endScan);
+        if (scanning && scanner!=null) {
+            try { scanner.stopScan(scanCallback); } catch (RuntimeException ignored) {}
+        }
+        if (scanning) {
+            scanning=false;
+            listener.onDevices(new ArrayList<>(devices.values()),false);
+            if (gatt==null) state(devices.isEmpty() ? "Kein Fahrrad gefunden" : "Fahrrad auswählen",
+                devices.isEmpty() ? "Rad einschalten, andere Fahrrad-Apps schließen und erneut suchen." : "Tippe auf dein Fahrrad, um dich zu verbinden.");
+            log("BLE-Suche beendet: " + devices.size() + " Gerät(e)");
+        }
+    }
+    private final ScanCallback scanCallback = new ScanCallback() {
+        @Override public void onScanResult(int callbackType, ScanResult result) {
+            handler.post(() -> acceptScan(result));
+        }
+        @Override public void onBatchScanResults(java.util.List<ScanResult> results) {
+            handler.post(() -> { for (ScanResult r:results) acceptScan(r); });
+        }
+        @Override public void onScanFailed(int errorCode) {
+            handler.post(() -> { stopScan(); state("Suche fehlgeschlagen","Android BLE-Fehler " + errorCode + ". Kurz warten und erneut suchen."); });
+        }
+    };
+    private void acceptScan(ScanResult result) {
+        if (!scanning || result==null || devices.size()>100) return;
+        try {
+            ScanRecord record=result.getScanRecord();
+            String name=record==null ? null : record.getDeviceName();
+            if (name==null) name=result.getDevice().getName();
+            boolean known=name!=null && name.toLowerCase(Locale.ROOT).contains("ampler");
+            if (record!=null) {
+                known |= record.getManufacturerSpecificData(527)!=null || record.getManufacturerSpecificData(65535)!=null;
+                if (record.getServiceUuids()!=null)
+                    for (android.os.ParcelUuid uuid:record.getServiceUuids())
+                        known |= uuid.getUuid().equals(Protocol.METRICS) || uuid.getUuid().equals(Protocol.SECURITY);
+            }
+            if (!known && !showAll) return;
+            if (name==null || name.trim().isEmpty()) name="BLE-Gerät";
+            FoundDevice found=new FoundDevice(result.getDevice(),name,result.getRssi());
+            devices.put(found.device.getAddress(),found);
+            listener.onDevices(new ArrayList<>(devices.values()),true);
+        } catch (SecurityException e) { stopScan(); state("Berechtigung fehlt","Bitte Geräte in der Nähe erlauben."); }
+    }
+    public void connectLast() {
+        String address=lastAddress();
+        if (address==null) return;
+        try { scanSession=false; connect(adapter.getRemoteDevice(address),lastName()); }
+        catch (RuntimeException e) { fail("Gespeichertes Fahrrad nicht erreichbar. Bitte neu suchen."); }
+    }
+    public void connect(BluetoothDevice device,String name) {
+        if(!scanSession) listener.onDiagnosticSession();
+        scanSession=false;
+        startConnection(device,name,0);
+    }
+    private void startConnection(BluetoothDevice device,String name,int recovery) {
+        stopScan(); disconnect(false); stopped=false; stateWasReady=false;
+        targetDevice=device; targetName=name; recoveryAttempt=recovery;
+        initializing=false; firmwareProbeWorked=false;
+        final int token=++session;
+        state("Verbinden",name + " · Bluetooth-Verbindung wird aufgebaut …");
+        log("Verbindung zum gewählten Fahrrad wird aufgebaut");
+        try {
+            log("Kopplungsstatus " + device.getBondState() + " · Neuaufbau " + recovery);
+            gatt=device.connectGatt(context,false,callbacks,BluetoothDevice.TRANSPORT_LE,
+                BluetoothDevice.PHY_LE_1M_MASK,handler);
+            if (gatt==null) { fail("Android konnte keine Bluetooth-Verbindung anlegen."); return; }
+            handler.postDelayed(() -> {
+                if (session==token && !ready && !stopped) fail("Verbindungsaufbau dauert zu lange. Rad einschalten und erneut versuchen.");
+            },60000);
+        } catch (RuntimeException e) { fail("Verbindung fehlgeschlagen: " + e.getMessage()); }
+    }
+    private void afterSession(long delay,Runnable work) {
+        final int token=session;
+        handler.postDelayed(() -> { if (token==session && gatt!=null && !stopped) work.run(); },delay);
+    }
+    private boolean recoverBootstrap(String reason) {
+        if (ready || stopped || gatt==null || recoveryAttempt>=1 || targetDevice==null) return false;
+        BluetoothDevice device=targetDevice; String name=targetName;
+        log("Initialisierung fehlgeschlagen: " + reason);
+        disconnect(false);
+        final int token=session;
+        log("Einmaliger frischer Verbindungsaufbau nach 1800 ms");
+        state("Erneut verbinden","Bluetooth-Verbindung wird einmal neu aufgebaut …");
+        handler.postDelayed(() -> { if (token==session) startConnection(device,name,1); },1800);
+        return true;
+    }
+    public void disconnect(boolean announce) {
+        boolean hadConnection=gatt!=null;
+        ++session; stopped=true; ready=false;
+        handler.removeCallbacks(poll); queue.clear();
+        maintenance.reset(); controllerFirmware=null; module=-1; loadingController=false; nextControllerProbe=0; extraBusy=false;
+        nextRssi=0; nextFaultRead=0; skipRssi=false;
+        profileFrame=null; faults=null; profileRevision++;
+        profileMessage=writingProfiles?"Verbindung beendet. Profilübernahme unbestätigt.":"Zum Auslesen das Fahrrad verbinden.";
+        faultMessage=clearingFaults?"Verbindung beendet. Zurücksetzen unbestätigt.":"Noch kein Befund ausgelesen.";
+        writingProfiles=false; clearingFaults=false;
+        probeMessage="Noch kein Messwert."; listener.onTools();
+        BluetoothGatt old=gatt; gatt=null;
+        if (old!=null) {
+            try { old.disconnect(); } catch (RuntimeException ignored) {}
+            try { old.close(); } catch (RuntimeException ignored) {}
+        }
+        listener.onMaintenance("Für die Wartungsfunktionen zuerst das Fahrrad verbinden.");
+        if (announce) {
+            scanSession=false;
+            state("Nicht verbunden",hadConnection ? "Verbindung beendet. Dein Fahrrad bleibt gespeichert." : "Wähle dein Fahrrad aus.");
+            log("Verbindung beendet");
+            listener.onDiagnosticEnd();
+        }
+    }
+    private void fail(String message) {
+        log("FEHLER: " + message); disconnect(false); scanSession=false;
+        state("Verbindung unterbrochen",message); listener.onDiagnosticEnd();
+    }
+    private void servicesDiscovered() {
+        if (gatt==null || initializing) return;
+        initializing=true;
+        log("GATT-Dienste: " + gatt.getServices().size());
+        for (BluetoothGattService service:gatt.getServices()) {
+            log("Service " + service.getUuid());
+            for (BluetoothGattCharacteristic c:service.getCharacteristics())
+                log("  " + c.getUuid() + " Eigenschaften 0x" + Integer.toHexString(c.getProperties()) + " Instanz " + c.getInstanceId());
+        }
+        if (characteristic(Protocol.SECURITY,Protocol.CHALLENGE)==null || characteristic(Protocol.SECURITY,Protocol.HASH)==null || characteristic(Protocol.SECURITY,Protocol.AUTH)==null) {
+            fail("Das erwartete alte Comodule-Anmeldeprotokoll fehlt. Die Dienste stehen im Diagnoseprotokoll."); return;
+        }
+        state("Verbindung prüfen","Normale Geräteinformation wird vor der Anmeldung gelesen …");
+        afterSession(600,() -> read(Protocol.DEVICE_INFO,Protocol.FIRMWARE,(ok,value,error) -> {
+            firmwareProbeWorked=ok;
+            if (ok) {
+                String version=Protocol.firmwareText(value);
+                log("Firmware-Probe erfolgreich: " + version);
+                listener.onFirmware("Bluetooth-Firmware: " + version);
+            } else log("Firmware-Probe fehlgeschlagen: " + error);
+            state("Anmelden","Lokale Anmeldung am Fahrrad …");
+            afterSession(300,() -> authenticate(0));
+        }));
+    }
+    private void authenticate(int attempt) {
+        read(Protocol.SECURITY,Protocol.CHALLENGE,(ok,challenge,error) -> {
+            if (!ok) {
+                String detail=firmwareProbeWorked ? " Normale Firmwaredaten sind lesbar." : " Auch die normale Firmware-Probe war nicht erfolgreich.";
+                String message="Anmeldeeingabe konnte nicht gelesen werden: " + error + detail;
+                if (!ReadRetry.transientError(error) || !recoverBootstrap(message)) fail(message);
+                return;
+            }
+            byte[] response;
+            try { response=Protocol.securityResponse(challenge); }
+            catch (IllegalArgumentException e) { fail(e.getMessage()); return; }
+            log("Anmeldeeingabe empfangen (" + challenge.length + " Bytes); Antwort lokal berechnet");
+            write(Protocol.SECURITY,Protocol.HASH,response,(written,ignored,writeError) -> {
+                if (!written) { fail("Anmeldeantwort konnte nicht geschrieben werden: " + writeError); return; }
+                read(Protocol.SECURITY,Protocol.AUTH,(accepted,value,authError) -> {
+                    if (!accepted) { fail("Anmeldeergebnis konnte nicht gelesen werden: " + authError); return; }
+                    if (!Protocol.authenticated(value)) {
+                        if (attempt==0) { log("Anmeldung abgelehnt; einmalige Wiederholung"); authenticate(1); }
+                        else fail("Fahrrad lehnt die alte Anmeldung ab. Eine andere Controller-Firmware kann einen anderen Schlüssel benötigen.");
+                        return;
+                    }
+                    authenticated();
+                });
+            });
+        });
+    }
+    private void authenticated() {
+        ready=true; stateWasReady=true;
+        String name="Mein Ampler";
+        try { if (gatt.getDevice().getName()!=null) name=gatt.getDevice().getName(); } catch (SecurityException ignored) {}
+        preferences.edit().putString("address",gatt.getDevice().getAddress()).putString("name",name).apply();
+        log("Lokale Anmeldung erfolgreich");
+        state("Verbunden",name + " · Daten werden direkt vom Fahrrad gelesen.");
+        enqueueMetricReads();
+        for (String id:Protocol.METRIC_IDS) subscribe(Protocol.METRICS,Protocol.uuid(id));
+        if (!firmwareProbeWorked) read(Protocol.DEVICE_INFO,Protocol.FIRMWARE,(ok,value,error) -> {
+            if (ok) { String text=Protocol.firmwareText(value); listener.onFirmware("Bluetooth-Firmware: " + text); log("Bluetooth-Firmware: " + text); }
+            else log("Firmwareinformation nicht verfügbar: " + error);
+        });
+        readController();
+        handler.removeCallbacks(poll); handler.postDelayed(poll,5000);
+    }
+    private void readController() {
+        if (controllerFirmware!=null || loadingController || maintenanceBusy()
+            || android.os.SystemClock.elapsedRealtime()<nextControllerProbe
+            || !property("1564",BluetoothGattCharacteristic.PROPERTY_WRITE) || !property("155f",BluetoothGattCharacteristic.PROPERTY_READ)) return;
+        loadingController=true;
+        nextControllerProbe=android.os.SystemClock.elapsedRealtime()+30000;
+        write(Protocol.METRICS,Protocol.REGISTER_ID,new byte[]{(byte)0xfc,(byte)0xfc},(ok,value,error) -> {
+            if (!ok) { controllerUnavailable(error); return; }
+            read(Protocol.METRICS,Protocol.REGISTER,(got,bytes,readError) -> {
+                loadingController=false;
+                if (!got) { controllerUnavailable(readError); return; }
+                try {
+                    controllerFirmware=Protocol.controllerVersion(bytes); module=bytes[5] & 255;
+                    String text=Protocol.deviceInfo(bytes); log(text); listener.onFirmware(text);
+                    listener.onMaintenance("Controller-Firmware " + controllerFirmware + " · Wartungsfunktionen verfügbar.");
+                    if (profilesAvailable()) fetchProfiles(() -> { if (faultsAvailable()) readFaults(); });
+                    else if (faultsAvailable()) readFaults();
+                    listener.onTools();
+                } catch (IllegalArgumentException e) { controllerUnavailable(e.getMessage()); }
+            });
+        });
+    }
+    private void controllerUnavailable(String error) {
+        loadingController=false;
+        log("Controllerinformation nicht verfügbar: "+error);
+        listener.onMaintenance("Controllerinformation noch nicht verfügbar. Die App versucht es erneut.");
+    }
+    public void refresh() {
+        if (!ready || gatt==null || maintenanceBusy() || !queue.isIdle()) return;
+        enqueueMetricReads(); readController();
+        long now=android.os.SystemClock.elapsedRealtime();
+        if(!skipRssi && now>=nextRssi) readSignalStrength(now);
+        if(!loadingController && faultsAvailable() && now>=nextFaultRead) readFaults();
+    }
+    void requestRideDiagnostics() {
+        nextRssi=0; nextFaultRead=0;
+    }
+    private void readSignalStrength(long now) {
+        nextRssi=now+15000;
+        queue.addOptional("RSSI",() -> gatt!=null && gatt.readRemoteRssi(),(ok,value,error) -> {
+            if(ok && value!=null) listener.onSignalStrength(value[0]);
+            else {
+                // Android cannot identify a late reply. Retire this key until the next connection.
+                skipRssi=true; log("RSSI für diese Verbindung nicht verfügbar · "+error);
+            }
+        },2000);
+    }
+    private void enqueueMetricReads() {
+        for (String id:Protocol.METRIC_IDS) {
+            BluetoothGattCharacteristic c=characteristic(Protocol.METRICS,Protocol.uuid(id));
+            if (c!=null && (c.getProperties() & BluetoothGattCharacteristic.PROPERTY_READ)!=0)
+                read(Protocol.METRICS,c.getUuid(),(ok,value,error) -> {
+                    if (ok) metric(c.getUuid(),value); else log("Messwert " + id + ": " + error);
+                });
+        }
+    }
+    public void setLight(boolean on) { control("1555",on ? 1 : 0); }
+    public void setAssist(int level) {
+        if (level!=1 && level!=2 && !(level==0 && zeroSupported())) return;
+        control("1556",level);
+    }
+    private void control(String id,int value) {
+        if (!ready || gatt==null || maintenanceBusy()) return;
+        UUID uuid=Protocol.uuid(id);
+        write(Protocol.METRICS,uuid,new byte[]{(byte)value},(ok,ignored,error) -> {
+            if (!ok) { log("Schalten fehlgeschlagen (" + id + "): " + error); state("Verbunden","Schalten fehlgeschlagen: " + error); return; }
+            // Read back the actual state rather than treating a write callback as confirmation.
+            read(Protocol.METRICS,uuid,(read,bytes,readError) -> {
+                if (read && bytes!=null && bytes.length>=1) {
+                    metric(uuid,bytes);
+                    state("Verbunden",(bytes[0] & 255)==value ? "Schaltzustand vom Fahrrad bestätigt." : "Das Fahrrad meldet einen anderen Schaltzustand.");
+                }
+                else { log("Schaltzustand konnte nicht bestätigt werden: " + readError); state("Verbunden","Befehl gesendet; Rückmeldung fehlt."); }
+            });
+        });
+    }
+    private boolean beginExtra() {
+        if (!ready || maintenanceBusy()) return false;
+        extraBusy=true; listener.onTools(); return true;
+    }
+    private void endExtra() { extraBusy=false; listener.onTools(); resumePolling(); }
+    public void readProfiles() { fetchProfiles(null); }
+    private void fetchProfiles(Runnable next) {
+        if (!profilesAvailable() || !beginExtra()) return;
+        profileMessage="Profilwerte werden gelesen …"; listener.onTools();
+        read(Protocol.METRICS,Protocol.uuid("1559"),(ok,frame,error) -> {
+            if (ok && frame!=null && frame.length>=BikeSettings.FIELDS) {
+                profileFrame=frame.clone(); profileMessage="Beide Stufen vom Fahrrad gelesen."; profileRevision++;
+                listener.onProfile(profileFrame,module);
+            } else {
+                profileFrame=null; profileRevision++; profileMessage="Profildaten fehlen: " + (ok ? "Antwort zu kurz" : error);
+            }
+            endExtra(); if (next!=null) next.run();
+        });
+    }
+    public void writeProfiles(String bike,int expectedModule,byte[] expected,byte[] desired) {
+        if (!profilesWritable() || !lastAddress().equals(bike) || module!=expectedModule ||
+            !BikeSettings.sameFields(profileFrame,expected) || desired==null || desired.length<6 || !beginExtra()) {
+            profileMessage="Sitzung oder Profilstand geändert. Bitte erneut auslesen."; listener.onTools(); return;
+        }
+        writingProfiles=true; profileMessage="Aktuellen Stand vor dem Schreiben prüfen …"; listener.onTools();
+        UUID id=Protocol.uuid("1559");
+        BikeTransactions.profile(new BikeTransactions.Port() {
+            public void read(SerialQueue.Result r) { BleClient.this.read(Protocol.METRICS,id,r); }
+            public void write(byte[] data,SerialQueue.Result r) { BleClient.this.write(Protocol.METRICS,id,data,r); }
+            public boolean save(byte[] current) { return listener.backupProfile(current,module); }
+        },expected.clone(),desired.clone(),(actual,message) -> {
+            profileFrame=actual==null?null:actual.clone(); profileRevision++; writingProfiles=false;
+            if(profileFrame!=null) listener.onProfile(profileFrame,module);
+            profileMessage=message; log(message); endExtra();
+        });
+    }
+    private void fetchMask(SerialQueue.Result result) {
+        write(Protocol.METRICS,Protocol.REGISTER_ID,new byte[]{(byte)0xdd,(byte)0xdd},(ok,v,error) -> {
+            if (!ok) { result.complete(false,null,error); return; }
+            read(Protocol.METRICS,Protocol.REGISTER,(got,frame,readError) -> {
+                if (!got) { result.complete(false,null,readError); return; }
+                try { result.complete(true,BikeSettings.faultMask(frame),""); }
+                catch (IllegalArgumentException e) { result.complete(false,null,e.getMessage()); }
+            });
+        });
+    }
+    private void acceptMask(boolean ok,byte[] mask,String error) {
+        faults=ok ? mask.clone() : null;
+        if (ok) {
+            int count=BikeSettings.faultLabels(mask).size();
+            faultMessage=count==0 ? "Keine Fehlerbits gesetzt." : count + " Fehlerbits gesetzt.";
+            if (!listener.onFaultMask(mask,false)) faultMessage+=" Lokales Speichern fehlgeschlagen.";
+        } else { faultMessage="Diagnose unbestätigt: " + error; log(faultMessage); }
+    }
+    public void readFaults() {
+        if (!faultsAvailable() || !beginExtra()) return;
+        nextFaultRead=android.os.SystemClock.elapsedRealtime()+60000;
+        faultMessage="Diagnoseregister wird gelesen …"; listener.onTools();
+        fetchMask((ok,mask,error) -> { acceptMask(ok,mask,error); endExtra(); });
+    }
+    public void clearFaults(String bike,byte[] expected) {
+        if (!clearAvailable() || !lastAddress().equals(bike) || expected==null || !Arrays.equals(faults,expected)
+            || BikeSettings.faultLabels(expected).isEmpty() || !beginExtra()) return;
+        clearingFaults=true;
+        BikeTransactions.clear(new BikeTransactions.Port() {
+            public void read(SerialQueue.Result r) { fetchMask(r); }
+            public void write(byte[] command,SerialQueue.Result r) { BleClient.this.write(Protocol.METRICS,Protocol.uuid("1556"),command,r); }
+            public boolean save(byte[] mask) { return listener.onFaultMask(mask,true); }
+        },expected.clone(),(actual,message) -> {
+            clearingFaults=false;
+            if (actual==null) { faults=null; faultMessage=message; }
+            else { acceptMask(true,actual,""); faultMessage=message+" "+faultMessage; }
+            log(faultMessage); endExtra();
+        });
+    }
+    public void readUnknown() {
+        if (!probeAvailable() || !beginExtra()) return;
+        read(Protocol.METRICS,Protocol.uuid("1567"),(ok,bytes,error) -> {
+            probeMessage=ok && bytes!=null ? bytes.length + " Byte · " + Protocol.hex(bytes) : "Lesefehler: " + error;
+            log("1567 (unbekannt): " + probeMessage); endExtra();
+        });
+    }
+    public void calibrateSensor() { requestMaintenance(MaintenanceSession.Action.CALIBRATE); }
+    public void restartSoftware() { requestMaintenance(MaintenanceSession.Action.RESTART); }
+    private void requestMaintenance(MaintenanceSession.Action action) {
+        if (!maintenanceSupported(action) || !maintenance.begin(action,controllerFirmware,ready)) {
+            listener.onMaintenance("Wartung derzeit nicht verfügbar. Verbindung und Controller-Firmware prüfen."); return;
+        }
+        handler.removeCallbacks(poll);
+        final int token=session;
+        String label=action==MaintenanceSession.Action.CALIBRATE ? "Drehmomentsensor-Kalibrierung" : "Software-Neustart";
+        log(label + " vom Benutzer angefordert");
+        listener.onMaintenance(label + ": Befehl wird einmal gesendet …");
+        write(Protocol.METRICS,Protocol.uuid("1556"),MaintenanceSession.command(action),(ok,value,error) -> {
+            if (token!=session) return;
+            if (!ok) {
+                log(label + " nicht bestätigt: " + error);
+                maintenance.reset();
+                listener.onMaintenance(label + " wurde nicht bestätigt. Status am Rad prüfen. " + error);
+                resumePolling(); return;
+            }
+            log(label + ": Schreibzugriff bestätigt");
+            if (action==MaintenanceSession.Action.RESTART) finishRestart(true,"");
+            else {
+                maintenance.acknowledged();
+                listener.onMaintenance("Kalibrierung angefordert. Pedale entlastet lassen. Erst bei grüner LED am Rad den Abschluss bestätigen.");
+            }
+        },() -> {
+            maintenance.dispatched(); log(label + ": Bluetooth-Schreibzugriff gestartet");
+        });
+    }
+    public void finishCalibration() {
+        if (!ready || !maintenance.finishCalibration()) return;
+        listener.onCalibrationConfirmed();
+        log("Benutzer bestätigt grüne LED nach Drehmomentsensor-Kalibrierung");
+        listener.onMaintenance("Kalibrierung anhand der grünen LED von dir bestätigt.");
+        resumePolling();
+    }
+    private void resumePolling() {
+        handler.removeCallbacks(poll);
+        if (ready && !maintenance.busy()) handler.postDelayed(poll,300);
+    }
+    private void finishRestart(boolean acknowledged,String detail) {
+        log(acknowledged ? "Neustartbefehl übertragen; Verbindung wird beendet" : "Verbindung während Neustart beendet, ohne abschließende Schreibbestätigung: " + detail);
+        disconnect(false);
+        state(acknowledged ? "Neustart angefordert" : "Neustart nicht bestätigt",
+            (acknowledged ? "" : "Die Verbindung endete vor der Bestätigung. ") + "Fahrrad am Powerknopf wieder einschalten und anschließend erneut verbinden.");
+        listener.onDiagnosticEnd();
+    }
+    private BluetoothGattCharacteristic characteristic(UUID service,UUID id) {
+        if (gatt==null) return null;
+        BluetoothGattService s=gatt.getService(service);
+        return s==null ? null : s.getCharacteristic(id);
+    }
+    private void read(UUID service,UUID id,SerialQueue.Result result) {
+        final int token=session;
+        ReadRetry.run(scheduler,() -> token==session && gatt!=null && !stopped && !maintenance.busy(),
+            outcome -> queue.add("R:"+id,() -> {
+                BluetoothGattCharacteristic c=characteristic(service,id);
+                if (c==null) { log("Lesewert fehlt: " + id); return false; }
+                try {
+                    boolean started=gatt.readCharacteristic(c);
+                    log("Lesen " + id + " · gestartet=" + started);
+                    return started;
+                } catch (RuntimeException e) { log("Lesen " + id + " · " + e.getClass().getSimpleName()); return false; }
+            },outcome),
+            (number,error) -> log("Lesen " + id + " · " + error + " · Wiederholung " + number + "/2"),result);
+    }
+    private void write(UUID service,UUID id,byte[] value,SerialQueue.Result result) {
+        write(service,id,value,result,null);
+    }
+    private void write(UUID service,UUID id,byte[] value,SerialQueue.Result result,Runnable onStarted) {
+        byte[] copy=Arrays.copyOf(value,value.length);
+        queue.add("W:"+id,() -> {
+            BluetoothGattCharacteristic c=characteristic(service,id);
+            if (c==null) return false;
+            int type;
+            if ((c.getProperties() & BluetoothGattCharacteristic.PROPERTY_WRITE)!=0)
+                type=BluetoothGattCharacteristic.WRITE_TYPE_DEFAULT;
+            else if ((c.getProperties() & BluetoothGattCharacteristic.PROPERTY_WRITE_NO_RESPONSE)!=0)
+                type=BluetoothGattCharacteristic.WRITE_TYPE_NO_RESPONSE;
+            else return false;
+            // Auth is checked through AUTH; control state is always read back separately.
+            boolean started;
+            if (Build.VERSION.SDK_INT>=33) started=gatt.writeCharacteristic(c,copy,type)==BluetoothStatusCodes.SUCCESS;
+            else { c.setWriteType(type); c.setValue(copy); started=gatt.writeCharacteristic(c); }
+            if (started && onStarted!=null) onStarted.run();
+            return started;
+        },result);
+    }
+    private void subscribe(UUID service,UUID id) {
+        BluetoothGattCharacteristic c=characteristic(service,id);
+        if (c==null) return;
+        boolean notify=(c.getProperties() & BluetoothGattCharacteristic.PROPERTY_NOTIFY)!=0;
+        boolean indicate=(c.getProperties() & BluetoothGattCharacteristic.PROPERTY_INDICATE)!=0;
+        if ((!notify && !indicate) || c.getDescriptor(Protocol.CCCD)==null) return;
+        byte[] value=notify ? BluetoothGattDescriptor.ENABLE_NOTIFICATION_VALUE : BluetoothGattDescriptor.ENABLE_INDICATION_VALUE;
+        queue.add("D:"+id,() -> {
+            BluetoothGattCharacteristic current=characteristic(service,id);
+            if (current==null || !gatt.setCharacteristicNotification(current,true)) return false;
+            BluetoothGattDescriptor descriptor=current.getDescriptor(Protocol.CCCD);
+            if (descriptor==null) return false;
+            if (Build.VERSION.SDK_INT>=33) return gatt.writeDescriptor(descriptor,value)==BluetoothStatusCodes.SUCCESS;
+            descriptor.setValue(value); return gatt.writeDescriptor(descriptor);
+        },(ok,bytes,error) -> { if (!ok) log("Live-Meldungen für " + id + " nicht verfügbar; regelmäßiges Lesen bleibt aktiv."); });
+    }
+    private void metric(UUID uuid,byte[] bytes) {
+        if (!ready) return;
+        for (String id:Protocol.METRIC_IDS) if (uuid.equals(Protocol.uuid(id))) {
+            try { listener.onMetric(id,Protocol.metric(id,bytes)); }
+            catch (IllegalArgumentException e) { log("Messwert " + id + " verworfen: " + e.getMessage()); }
+            return;
+        }
+    }
+    private String statusError(int status) { return status==0 ? "" : "GATT-Status " + status; }
+    private final BluetoothGattCallback callbacks=new BluetoothGattCallback() {
+        @Override public void onConnectionStateChange(BluetoothGatt source,int status,int newState) {
+            handler.post(() -> {
+                if (source!=gatt) return;
+                log("Verbindungsstatus " + newState + " · GATT " + status);
+                if (maintenance.restartDispatched() && (newState==BluetoothProfile.STATE_DISCONNECTED || status!=BluetoothGatt.GATT_SUCCESS)) {
+                    finishRestart(false,"GATT " + status); return;
+                }
+                if (status!=BluetoothGatt.GATT_SUCCESS) {
+                    if (status!=133 || !recoverBootstrap("Bluetooth-Status " + status))
+                        fail("Bluetooth-Fehler " + status + ". Andere Fahrrad-Apps schließen und erneut verbinden.");
+                    return;
+                }
+                if (newState==BluetoothProfile.STATE_CONNECTED) {
+                    state("Dienste lesen","Bluetooth verbunden · kurze Initialisierungspause …");
+                    log("Dienstabfrage nach 1000 ms Stabilisierungszeit");
+                    afterSession(1000,() -> {
+                        if (!source.discoverServices() && !recoverBootstrap("Dienstabfrage konnte nicht gestartet werden"))
+                            fail("Bluetooth-Dienste konnten nicht abgefragt werden.");
+                    });
+                } else if (newState==BluetoothProfile.STATE_DISCONNECTED) {
+                    fail(stateWasReady ? "Das Fahrrad hat die Verbindung beendet." : "Verbindung beim Aufbau beendet. Rad einschalten und erneut versuchen.");
+                }
+            });
+        }
+        @Override public void onServicesDiscovered(BluetoothGatt source,int status) {
+            handler.post(() -> {
+                if (source!=gatt) return;
+                if (status==0) servicesDiscovered();
+                else if (status!=133 || !recoverBootstrap("Dienstabfrage: GATT-Status " + status))
+                    fail("Dienstabfrage fehlgeschlagen: " + status);
+            });
+        }
+        @Override public void onCharacteristicRead(BluetoothGatt source,BluetoothGattCharacteristic c,int status) {
+            if (Build.VERSION.SDK_INT<33) receivedRead(source,c,c.getValue(),status);
+        }
+        @Override public void onCharacteristicRead(BluetoothGatt source,BluetoothGattCharacteristic c,byte[] value,int status) {
+            receivedRead(source,c,value,status);
+        }
+        private void receivedRead(BluetoothGatt source,BluetoothGattCharacteristic c,byte[] value,int status) {
+            byte[] copy=value==null ? null : value.clone(); UUID uuid=c.getUuid();
+            handler.post(() -> {
+                if (source!=gatt) return;
+                log("Leserückmeldung " + uuid + " · Status " + status + " · " + (copy==null ? 0 : copy.length) + " Bytes");
+                queue.finish("R:"+uuid,status==0,copy,statusError(status));
+            });
+        }
+        @Override public void onMtuChanged(BluetoothGatt source,int mtu,int status) {
+            handler.post(() -> { if (source==gatt) log("MTU " + mtu + " · Status " + status); });
+        }
+        @Override public void onReadRemoteRssi(BluetoothGatt source,int rssi,int status) {
+            handler.post(() -> {
+                if(source!=gatt) return;
+                boolean valid=status==BluetoothGatt.GATT_SUCCESS && rssi>=-127 && rssi<=20;
+                queue.finish("RSSI",valid,valid?new byte[]{(byte)rssi}:null,status==0?"ungültiger Signalwert":statusError(status));
+            });
+        }
+        @Override public void onCharacteristicWrite(BluetoothGatt source,BluetoothGattCharacteristic c,int status) {
+            UUID uuid=c.getUuid();
+            handler.post(() -> { if (source==gatt) queue.finish("W:"+uuid,status==0,null,statusError(status)); });
+        }
+        @Override public void onDescriptorWrite(BluetoothGatt source,BluetoothGattDescriptor d,int status) {
+            UUID uuid=d.getCharacteristic().getUuid();
+            handler.post(() -> { if (source==gatt) queue.finish("D:"+uuid,status==0,null,statusError(status)); });
+        }
+        @Override public void onCharacteristicChanged(BluetoothGatt source,BluetoothGattCharacteristic c) {
+            if (Build.VERSION.SDK_INT<33) receivedNotification(source,c,c.getValue());
+        }
+        @Override public void onCharacteristicChanged(BluetoothGatt source,BluetoothGattCharacteristic c,byte[] value) {
+            receivedNotification(source,c,value);
+        }
+        private void receivedNotification(BluetoothGatt source,BluetoothGattCharacteristic c,byte[] value) {
+            byte[] copy=value==null ? null : value.clone(); UUID uuid=c.getUuid();
+            handler.post(() -> { if (source==gatt) metric(uuid,copy); });
+        }
+    };
+}

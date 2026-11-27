@@ -1,10 +1,10 @@
-# Ampler Local 0.2.0
+# Ampler Local 0.2.1
 
 Lokale Android-App für ältere Ampler-Räder mit Comodule-Bluetooth. Diese Version erweitert die persönliche Offline-App für den Stellar 2020 mit Controller 190220 und Modultyp 127. Die App braucht im Betrieb weder ein Konto noch eine Internetverbindung.
 
 ## Installieren
 
-Die APK auf dem Android-Handy öffnen und **Aktualisieren** wählen. Android 8 oder neuer wird benötigt. Paketname und Signierzertifikat entsprechen Version 0.1.2. Der Updatepfad erhält die gespeicherte Verbindung. Das Original von Ampler hat einen eigenen Paketnamen.
+Die APK auf dem Android-Handy öffnen und **Aktualisieren** wählen. Android 8 oder neuer wird benötigt. Paketname und Signierzertifikat entsprechen Version 0.2.0. Die vorhandene Fahrradzuordnung und das Fahrtenbuch werden übernommen. Das Original von Ampler hat einen eigenen Paketnamen.
 
 Unter **Rad** das Fahrrad einschalten und über die gespeicherte Schaltfläche oder die Suche verbinden. Für die Suche benötigt die App auf Android 12 und neuer die Berechtigung „Geräte in der Nähe“. Unter Android 8–11 sind Standortberechtigung und eingeschaltete Standortdienste für die Bluetooth-Suche erforderlich.
 
@@ -12,9 +12,9 @@ Unter **Rad** das Fahrrad einschalten und über die gespeicherte Schaltfläche o
 
 | Ansicht | Funktionen |
 |---|---|
-| Rad | Akkustand, geschätzte persönliche Reichweite, Geschwindigkeit, Kilometerstand, Spannung, Temperatur, Strom, Leistung, Licht und Unterstützungsstufen. Das technische Verbindungsprotokoll lässt sich kopieren oder über die Dateiauswahl exportieren. |
+| Rad | Akkustand, geschätzte persönliche Reichweite, Geschwindigkeit, Kilometerstand, Spannung, Temperatur, Strom, Leistung, Licht und Unterstützungsstufen. Unter **Diagnose & Protokoll** lässt sich die gesamte letzte Verbindung als TXT exportieren. Die letzten 40 Meldungen sind als Vorschau kopierbar. |
 | Profile | Normal und Boost auslesen, anpassen, als benannte Vorlagen speichern und auf das Fahrrad übertragen. |
-| Fahrten | Aufzeichnung mit Auto-Pause und optionaler GPS-Route. Gespeicherte Fahrten enthalten Zeit, Entfernung, Verbrauch und Diagramme. Zwei Fahrten lassen sich vergleichen. Für Fahrten mit gültigen GPS-Punkten steht ein GPX-Export bereit. |
+| Fahrten | Aufzeichnung mit Auto-Pause und optionaler GPS-Route. Gespeicherte Fahrten enthalten Zeit, Entfernung, Verbrauch, Diagramme und die Fahrtdiagnose als TXT. Zwei Fahrten lassen sich vergleichen. Für Fahrten mit gültigen GPS-Punkten steht ein GPX-Export bereit. |
 | Werkstatt | Fehlerbits lesen und quittieren, Arbeiten und km-Intervalle eintragen, das unbekannte Feld 1567 lesen, Drehmomentsensor kalibrieren und Software-Neustart anfordern. |
 
 ### Fahrprofile
@@ -37,6 +37,12 @@ Eine gespeicherte Fahrt antippen. Die Diagramme zeigen Geschwindigkeit, Leistung
 
 ### Wartungsbuch und Diagnose
 
+Für eine Testfahrt unter **Fahrten → Fahrt starten** die Aufzeichnung einschalten. Sie läuft bei gesperrtem Display weiter. Nach **Fahrt beenden** die gespeicherte Fahrt öffnen und **Fahrtdiagnose exportieren** wählen. Die Datei enthält den Zeitraum der Fahrt einschließlich Auto-Pausen, Verbindungsabbrüchen und Wiederverbindungen. GPS ist dafür optional. Auch ohne gestartete Fahrt zeichnet **Rad → Diagnose & Protokoll** die aktuelle Bluetooth-Verbindung auf, solange sie besteht.
+
+Jeder empfangene Fahrmesswert erhält Zeitstempel, Wert und Einheit. Die tabulatorgetrennten Zeilen enthalten zusätzlich die verstrichenen Millisekunden. Die App protokolliert beide bestätigten Fahrprofile und die gemeldete Unterstützungsstufe. Sie fragt die Bluetooth-Signalstärke bei freier Verbindung etwa alle 15 Sekunden und die Controller-Fehlerbits bei unterstützter Firmware etwa einmal pro Minute ab. Auch ein bestätigter Nullbefund wird erfasst. Fehlt die RSSI-Rückmeldung, laufen die normalen Abfragen weiter. Der Export fasst die Messbereiche und gesetzten Fehlerbits zusammen. Bei Fahrten aus älteren App-Versionen exportiert er die damals gespeicherten Stichproben.
+
+Die Angabe **Spannungsabfall bei Beschleunigung** vergleicht zwei beobachtete Zustände. Der Strom steigt von höchstens 1 A auf mindestens 3 A und das Tempo um mindestens 2 km/h. Beide Zustände müssen innerhalb von 15 Sekunden beobachtet werden. Je Zustand dürfen die Zeitstempel für Spannung, Strom und Tempo höchstens zwei Sekunden auseinanderliegen. Das Protokoll nennt beide Spannungen, Ströme und Geschwindigkeiten. Die etwa fünfsekündige Bluetooth-Abfrage kann kurzzeitige Spitzen übersehen.
+
 Das Register DDDD liefert die Fehlerbits. Die Original-App kennt 20 Bedeutungen und verwendet die Diagnose ab Controller 180412. Weitere gesetzte Bits erscheinen mit Nummer. Neu beobachtete Befunde und durch die grüne LED bestätigte Kalibrierungen werden mit Zeit und verfügbarem Kilometerstand ins Wartungsbuch übernommen. Vor einem manuellen Zurücksetzen prüft und sichert die App den aktuellen Befund. Anschließend liest sie das Register erneut. Die Oberfläche zeigt auch weiterhin gesetzte Fehler an.
 
 Unter **Arbeit eintragen** Bezeichnung und optional Notiz, Kilometerstand und Wiederholungsintervall erfassen. Beim Erreichen der Kilometergrenze erscheint die Arbeit im Wartungsbuch als fällig. Bei erteilter Berechtigung wird außerdem lokal benachrichtigt, wenn die App den Kilometerstand erhält. „Als erledigt eintragen“ beginnt das nächste Intervall am zuletzt erfassten Stand.
@@ -47,7 +53,7 @@ Für die Drehmomentsensor-Kalibrierung das Rad ruhig abstellen, die Pedale entla
 
 ## Speicherung
 
-Die App speichert Fahrradzuordnung, Vorlagen, Fahrten, optionale GPS-Punkte und Wartungseinträge privat auf dem Handy. Das technische Verbindungsprotokoll liegt im Arbeitsspeicher. Die installierte App enthält keine Internetberechtigung. Die exportierte TXT- oder GPX-Datei landet am vom Benutzer gewählten Speicherort. „Rad vergessen“ löst die lokale Verbindungszuordnung. Bei erneuter Verbindung desselben Rads steht sein Archiv wieder zur Verfügung.
+Die App speichert Fahrradzuordnung, Vorlagen, Fahrten, optionale GPS-Punkte und Wartungseinträge privat auf dem Handy. Zu einer gestarteten Fahrt gehörende Diagnoseereignisse bleiben im Fahrtenbuch. Bei Beginn einer neuen Verbindung werden ältere Ereignisse außerhalb von Fahrten auf die letzten drei Sitzungen begrenzt. Die App schreibt eingehende Ereignisse gebündelt, spätestens nach etwa 750 ms bei laufendem Prozess. Bei einem erzwungenen Prozessende kann der jüngste Schreibblock fehlen. Die TXT-Diagnose enthält keine GPS-Koordinaten, Bluetooth-Adressen oder Anmeldedaten. Die installierte App enthält keine Internetberechtigung. TXT und GPX landen am gewählten Speicherort. „Rad vergessen“ löst die lokale Verbindungszuordnung. Bei erneuter Verbindung desselben Rads steht sein Archiv wieder zur Verfügung.
 
 ## Bauen und prüfen
 
@@ -58,8 +64,8 @@ python3 tools/build.py
 python3 tools/build.py --offline
 ```
 
-Der Build führt beide JVM-Testsuiten aus, kompiliert Java gegen API 35, erstellt die Ressourcen und DEX-Datei, richtet die APK aus und prüft ihre Signatur. Die Ergebnisse liegen unter `build/Ampler_Local_0.2.0.apk` und `build/SHA256SUMS.txt`.
+Der Build führt beide JVM-Testsuiten aus, kompiliert Java gegen API 35, erstellt die Ressourcen und DEX-Datei, richtet die APK aus und prüft ihre Signatur. Die Ergebnisse liegen unter `build/Ampler_Local_0.2.1.apk` und `build/SHA256SUMS.txt`.
 
 Ein separater Android-Instrumentierungstest steht unter `tests/android/DeviceFlows.java`. Er ist für einen leeren Emulator vorgesehen und erstellt dort Beispieldaten. `python3 tools/build_device_tests.py` erzeugt nach dem App-Build eine eigene Test-APK in `build/device-tests/tests.apk`. Diese Installationsdatei gehört ausschließlich zum Test. Die ausgelieferte App enthält keinen Einspeisepfad für simulierte Fahrdaten des Tests.
 
-Für Updates der persönlichen Entwicklungsfassung wird der bestehende private Signierschlüssel `signing/local-development.p12` benötigt. Dieser bleibt außerhalb des Repositorys. Ohne diesen Schlüssel erzeugt der Build einen neuen Entwicklungsschlüssel. Der Quellcode einschließlich Grafiken ist eigenständig. Die Lizenz steht in `LICENSE`.
+Für selbst gebaute Updates auf die persönliche Entwicklungsfassung vor dem Build die bisherige private Datei `signing/local-development.p12` einsetzen. Sie liegt auch im persönlichen Quellpaket von 0.2.0. Bei einem ersten Build ohne diese Datei erzeugt das Skript einen eigenen Entwicklungsschlüssel. Der Quellcode einschließlich Grafiken ist eigenständig. Die Lizenz steht in `LICENSE`.
