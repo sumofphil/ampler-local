@@ -23,6 +23,7 @@ import android.os.Handler;
 import android.os.Looper;
 import java.util.ArrayList;
 import java.util.Arrays;
+import java.util.EnumSet;
 import java.util.LinkedHashMap;
 import java.util.Locale;
 import java.util.Map;
@@ -51,7 +52,10 @@ public final class BleClient {
         public final BluetoothDevice device;
         public final String name;
         public final int rssi;
-        FoundDevice(BluetoothDevice device, String name, int rssi) {
+        final String bikeId;
+        final long seenAt;
+        FoundDevice(BluetoothDevice device, String name, int rssi, String bikeId) {
+            this.bikeId=bikeId; this.seenAt=android.os.SystemClock.elapsedRealtime();
             this.device=device; this.name=name; this.rssi=rssi;
         }
     }
@@ -60,6 +64,11 @@ public final class BleClient {
     private final Handler handler = new Handler(Looper.getMainLooper());
     private final BluetoothAdapter adapter;
     private final SharedPreferences preferences;
+    final G1ShareStore shares;
+    private String selectedBikeId, scanForId;
+    private G1Login g1Login;
+    private boolean g1Switching;
+    private String g1Detail;
     private final SerialQueue queue;
     private final SerialQueue.Scheduler scheduler;
     private final Map<String, FoundDevice> devices = new LinkedHashMap<>();
@@ -92,6 +101,11 @@ public final class BleClient {
     private final Runnable endScan = () -> stopScan();
     private final Runnable poll = new Runnable() {
         @Override public void run() {
+            if(modernConnected && gatt!=null) {
+                refresh();
+                handler.postDelayed(this,15000);
+                return;
+            }
             if (!ready || gatt == null || maintenance.busy()) return;
             if (!extraBusy && queue.isIdle()) refresh();
             handler.postDelayed(this, 5000);
@@ -102,6 +116,7 @@ public final class BleClient {
         this.context=context.getApplicationContext(); this.listener=listener;
         BluetoothManager manager=(BluetoothManager) context.getSystemService(Context.BLUETOOTH_SERVICE);
         adapter=manager == null ? null : manager.getAdapter();
+        shares=new G1ShareStore(context);
         preferences=context.getSharedPreferences("local_bike",Context.MODE_PRIVATE);
         scheduler=(task,ms) -> {
             handler.postDelayed(task,ms); return () -> handler.removeCallbacks(task);
@@ -111,7 +126,7 @@ public final class BleClient {
             if (maintenance.restartDispatched()) { finishRestart(false,error); return; }
             if (!recoverBootstrap(error)) fail(error + ". Bitte erneut verbinden.");
         },8000,120);
-        log("Ampler Local 0.2.1 · Android " + Build.VERSION.RELEASE + " (API " + Build.VERSION.SDK_INT + ")");
+        log("Ampler Local 0.2.5 · Android " + Build.VERSION.RELEASE + " (API " + Build.VERSION.SDK_INT + ")");
         log("Lokaler Betrieb · keine Internetberechtigung · kein Konto");
     }
     public boolean available() { return adapter != null; }
@@ -119,10 +134,12 @@ public final class BleClient {
         try { return adapter != null && adapter.isEnabled(); }
         catch (SecurityException e) { return false; }
     }
-    public boolean connecting() { return !stopped && gatt!=null && !ready; }
+    public boolean connecting() { return !stopped && gatt!=null && !ready && !modernConnected; }
     public boolean isReady() { return ready; }
     public boolean maintenanceBusy() { return maintenance.busy() || extraBusy; }
-    public boolean zeroSupported() { return ready && controllerFirmware != null && controllerFirmware >= 170106; }
+    boolean g1Authorized() { return modernConnected && g1Login!=null && g1Login.authorized(System.currentTimeMillis()); }
+    boolean g1CanSwitch() { return g1Authorized() && !g1Switching; }
+    public boolean zeroSupported() { return g1CanSwitch() || ready && controllerFirmware != null && controllerFirmware >= 170106; }
     private boolean property(String id,int required) {
         BluetoothGattCharacteristic c=characteristic(Protocol.METRICS,Protocol.uuid(id));
         return c!=null && (c.getProperties() & required)==required;
@@ -150,7 +167,11 @@ public final class BleClient {
     public boolean canCalibrate() { return maintenanceSupported(MaintenanceSession.Action.CALIBRATE); }
     public String lastName() { return preferences.getString("name","Mein Ampler"); }
     public String lastAddress() { return preferences.getString("address",null); }
-    public void forget() { preferences.edit().clear().apply(); }
+    public void forget() {
+        String id=preferences.getString("g1BikeId",null);
+        if (id!=null) shares.remove(id);
+        preferences.edit().clear().apply();
+    }
     public void log(String message) { listener.onLog(message); }
     private void state(String title,String detail) { listener.onState(title,detail,ready); }
     public void scan(boolean all) {
@@ -173,6 +194,7 @@ public final class BleClient {
         }
     }
     public void stopScan() {
+        scanForId=null;
         handler.removeCallbacks(endScan);
         if (scanning && scanner!=null) {
             try { scanner.stopScan(scanCallback); } catch (RuntimeException ignored) {}
@@ -203,15 +225,19 @@ public final class BleClient {
             String name=record==null ? null : record.getDeviceName();
             if (name==null) name=result.getDevice().getName();
             boolean known=name!=null && name.toLowerCase(Locale.ROOT).contains("ampler");
+            String bikeId=null;
             if (record!=null) {
+                bikeId=G1Share.advertisedId(record.getManufacturerSpecificData(0x0a00),record.getManufacturerSpecificData(0x020f));
+                known |= bikeId!=null;
                 known |= record.getManufacturerSpecificData(527)!=null || record.getManufacturerSpecificData(65535)!=null;
                 if (record.getServiceUuids()!=null)
                     for (android.os.ParcelUuid uuid:record.getServiceUuids())
-                        known |= uuid.getUuid().equals(Protocol.METRICS) || uuid.getUuid().equals(Protocol.SECURITY);
+                        known |= uuid.getUuid().equals(Protocol.METRICS) || uuid.getUuid().equals(Protocol.SECURITY) || uuid.getUuid().equals(G1Reading.SERVICE);
             }
             if (!known && !showAll) return;
             if (name==null || name.trim().isEmpty()) name="BLE-Gerät";
-            FoundDevice found=new FoundDevice(result.getDevice(),name,result.getRssi());
+            FoundDevice found=new FoundDevice(result.getDevice(),name,result.getRssi(),bikeId);
+            if (bikeId!=null && bikeId.equals(scanForId)) { connect(found); return; }
             devices.put(found.device.getAddress(),found);
             listener.onDevices(new ArrayList<>(devices.values()),true);
         } catch (SecurityException e) { stopScan(); state("Berechtigung fehlt","Bitte Geräte in der Nähe erlauben."); }
@@ -219,17 +245,28 @@ public final class BleClient {
     public void connectLast() {
         String address=lastAddress();
         if (address==null) return;
+        String lastId=preferences.getString("g1BikeId",null);
+        if (lastId!=null && shares.active(System.currentTimeMillis()).containsKey(lastId)) {
+            scan(false);
+            if (scanning) scanForId=lastId;
+            return;
+        }
         try { scanSession=false; connect(adapter.getRemoteDevice(address),lastName()); }
         catch (RuntimeException e) { fail("Gespeichertes Fahrrad nicht erreichbar. Bitte neu suchen."); }
     }
-    public void connect(BluetoothDevice device,String name) {
+    void connect(FoundDevice found) {
+        String id=android.os.SystemClock.elapsedRealtime()-found.seenAt <= 60000 ? found.bikeId : null;
+        connect(found.device,found.name,id);
+    }
+    public void connect(BluetoothDevice device,String name) { connect(device,name,null); }
+    private void connect(BluetoothDevice device,String name,String id) {
         if(!scanSession) listener.onDiagnosticSession();
         scanSession=false;
-        startConnection(device,name,0);
+        startConnection(device,name,id,0);
     }
-    private void startConnection(BluetoothDevice device,String name,int recovery) {
+    private void startConnection(BluetoothDevice device,String name,String id,int recovery) {
         stopScan(); disconnect(false); stopped=false; stateWasReady=false;
-        targetDevice=device; targetName=name; recoveryAttempt=recovery;
+        selectedBikeId=id; targetDevice=device; targetName=name; recoveryAttempt=recovery;
         initializing=false; firmwareProbeWorked=false;
         final int token=++session;
         state("Verbinden",name + " · Bluetooth-Verbindung wird aufgebaut …");
@@ -240,7 +277,7 @@ public final class BleClient {
                 BluetoothDevice.PHY_LE_1M_MASK,handler);
             if (gatt==null) { fail("Android konnte keine Bluetooth-Verbindung anlegen."); return; }
             handler.postDelayed(() -> {
-                if (session==token && !ready && !stopped) fail("Verbindungsaufbau dauert zu lange. Rad einschalten und erneut versuchen.");
+                if (session==token && !ready && !modernConnected && !stopped) fail("Verbindungsaufbau dauert zu lange. Rad einschalten und erneut versuchen.");
             },60000);
         } catch (RuntimeException e) { fail("Verbindung fehlgeschlagen: " + e.getMessage()); }
     }
@@ -249,19 +286,20 @@ public final class BleClient {
         handler.postDelayed(() -> { if (token==session && gatt!=null && !stopped) work.run(); },delay);
     }
     private boolean recoverBootstrap(String reason) {
-        if (ready || stopped || gatt==null || recoveryAttempt>=1 || targetDevice==null) return false;
-        BluetoothDevice device=targetDevice; String name=targetName;
+        if (ready || modernConnected || stopped || gatt==null || recoveryAttempt>=1 || targetDevice==null) return false;
+        BluetoothDevice device=targetDevice; String name=targetName, id=selectedBikeId;
         log("Initialisierung fehlgeschlagen: " + reason);
         disconnect(false);
         final int token=session;
         log("Einmaliger frischer Verbindungsaufbau nach 1800 ms");
         state("Erneut verbinden","Bluetooth-Verbindung wird einmal neu aufgebaut …");
-        handler.postDelayed(() -> { if (token==session) startConnection(device,name,1); },1800);
+        handler.postDelayed(() -> { if (token==session) startConnection(device,name,id,1); },1800);
         return true;
     }
     public void disconnect(boolean announce) {
         boolean hadConnection=gatt!=null;
-        ++session; stopped=true; ready=false;
+        ++session; stopped=true; ready=false; modernConnected=false;
+        g1Retired.clear(); g1Received=false; g1Login=null; selectedBikeId=null; g1Switching=false; g1Detail=null;
         handler.removeCallbacks(poll); queue.clear();
         maintenance.reset(); controllerFirmware=null; module=-1; loadingController=false; nextControllerProbe=0; extraBusy=false;
         nextRssi=0; nextFaultRead=0; skipRssi=false;
@@ -287,6 +325,10 @@ public final class BleClient {
         log("FEHLER: " + message); disconnect(false); scanSession=false;
         state("Verbindung unterbrochen",message); listener.onDiagnosticEnd();
     }
+    private boolean modernConnected;
+    private final EnumSet<G1Reading> g1Retired=EnumSet.noneOf(G1Reading.class);
+    private boolean g1Received;
+    boolean modernConnected() { return modernConnected; }
     private void servicesDiscovered() {
         if (gatt==null || initializing) return;
         initializing=true;
@@ -297,6 +339,15 @@ public final class BleClient {
                 log("  " + c.getUuid() + " Eigenschaften 0x" + Integer.toHexString(c.getProperties()) + " Instanz " + c.getInstanceId());
         }
         if (characteristic(Protocol.SECURITY,Protocol.CHALLENGE)==null || characteristic(Protocol.SECURITY,Protocol.HASH)==null || characteristic(Protocol.SECURITY,Protocol.AUTH)==null) {
+            if(gatt.getService(G1Reading.SERVICE)!=null) {
+                modernConnected=true;
+                rememberBike();
+                log("G1-Profil erkannt. Akku, Kilometerstand, Lichtzustand, Unterstützungsstufe und Firmware werden lokal angefragt.");
+                listener.onMaintenance("G1 · Die Werkstattfunktionen sind für dieses Profil nicht verfügbar.");
+                startG1Share();
+                handler.post(poll);
+                return;
+            }
             fail("Das erwartete alte Comodule-Anmeldeprotokoll fehlt. Die Dienste stehen im Diagnoseprotokoll."); return;
         }
         state("Verbindung prüfen","Normale Geräteinformation wird vor der Anmeldung gelesen …");
@@ -311,6 +362,62 @@ public final class BleClient {
             afterSession(300,() -> authenticate(0));
         }));
     }
+    void shareChanged(String bikeId) {
+        if (modernConnected && bikeId.equals(selectedBikeId)) disconnect(true);
+    }
+
+    private void g1Status(String detail) {
+        g1Detail=detail;
+        log("G1 · " + detail);
+        state("Stellar 2021 verbunden",detail);
+    }
+
+    private void startG1Share() {
+        if (selectedBikeId==null) {
+            g1Status("Lesemodus. Für die QR-Anmeldung das Rad über „Fahrrad suchen“ mit seiner Bluetooth-ID auswählen.");
+            return;
+        }
+        G1Share share;
+        try { share=shares.get(selectedBikeId,System.currentTimeMillis()); }
+        catch (Exception e) { g1Status("Freigabe auf diesem Handy nicht lesbar. Bitte erneut importieren."); return; }
+        if (share==null) { g1Status("Lesemodus. Für dieses Fahrrad fehlt eine gültige QR-Freigabe."); return; }
+        G1Login login=new G1Login(share.expires);
+        g1Login=login;
+        g1Status("Freigabe zugeordnet. Anmeldung am Fahrrad läuft …");
+        subscribe(G1Reading.SERVICE,G1Share.AUTH,(ok,unused,error) -> {
+            if (login!=g1Login) return;
+            if (!ok) { login.deny(); g1Status("Anmeldung nicht möglich. Bluetooth-Benachrichtigung fehlgeschlagen."); return; }
+            write(G1Reading.SERVICE,G1Share.AUTH,share.auth,(written,ignored,writeError) -> {
+                if (login!=g1Login) return;
+                login.written(written);
+                if (!written) { g1Status("Fahrrad-Anmeldung konnte nicht übertragen werden."); return; }
+                showG1Result(login);
+            },() -> {
+                login.sent();
+                afterSession(8000,() -> {
+                    if (login!=g1Login || login.state()!=G1Login.State.WAITING && login.state()!=G1Login.State.SENT) return;
+                    login.deny(); g1Status("Keine Anmeldebestätigung vom Fahrrad. Die Werte bleiben lesbar.");
+                });
+            });
+        });
+    }
+
+    private void showG1Result(G1Login login) {
+        if (login.state()==G1Login.State.ACCEPTED) {
+            if (!login.valid(System.currentTimeMillis())) { checkG1Expiry(); return; }
+            g1Status("Anmeldung vom Fahrrad bestätigt. Licht und Unterstützung sind bedienbar.");
+            afterSession(login.expires-System.currentTimeMillis(),this::checkG1Expiry);
+        } else if (login.state()==G1Login.State.DENIED) {
+            g1Status("Fahrrad hat die Anmeldung nicht bestätigt. Die Werte bleiben lesbar.");
+        }
+    }
+
+    private void checkG1Expiry() {
+        if (g1Login!=null && g1Login.state()!=G1Login.State.DENIED && !g1Login.valid(System.currentTimeMillis())) {
+            g1Login.deny(); g1Status("QR-Freigabe abgelaufen. Bitte eine neue Freigabe importieren.");
+        }
+    }
+
     private void authenticate(int attempt) {
         read(Protocol.SECURITY,Protocol.CHALLENGE,(ok,challenge,error) -> {
             if (!ok) {
@@ -339,9 +446,7 @@ public final class BleClient {
     }
     private void authenticated() {
         ready=true; stateWasReady=true;
-        String name="Mein Ampler";
-        try { if (gatt.getDevice().getName()!=null) name=gatt.getDevice().getName(); } catch (SecurityException ignored) {}
-        preferences.edit().putString("address",gatt.getDevice().getAddress()).putString("name",name).apply();
+        String name=rememberBike();
         log("Lokale Anmeldung erfolgreich");
         state("Verbunden",name + " · Daten werden direkt vom Fahrrad gelesen.");
         enqueueMetricReads();
@@ -352,6 +457,16 @@ public final class BleClient {
         });
         readController();
         handler.removeCallbacks(poll); handler.postDelayed(poll,5000);
+    }
+    private String rememberBike() {
+        String name="Mein Ampler";
+        try { if (gatt.getDevice().getName()!=null) name=gatt.getDevice().getName(); } catch (SecurityException ignored) {}
+        String address=gatt.getDevice().getAddress();
+        SharedPreferences.Editor saved=preferences.edit().putString("address",address).putString("name",name);
+        if (modernConnected && selectedBikeId!=null) saved.putString("g1BikeId",selectedBikeId);
+        else if (!modernConnected || !address.equals(lastAddress())) saved.remove("g1BikeId");
+        saved.apply();
+        return name;
     }
     private void readController() {
         if (controllerFirmware!=null || loadingController || maintenanceBusy()
@@ -381,11 +496,51 @@ public final class BleClient {
         listener.onMaintenance("Controllerinformation noch nicht verfügbar. Die App versucht es erneut.");
     }
     public void refresh() {
-        if (!ready || gatt==null || maintenanceBusy() || !queue.isIdle()) return;
-        enqueueMetricReads(); readController();
+        if (gatt==null || maintenanceBusy() || !queue.isIdle()) return;
         long now=android.os.SystemClock.elapsedRealtime();
+        if (modernConnected) {
+            checkG1Expiry();
+            readG1Values();
+            if (!skipRssi && now>=nextRssi) readSignalStrength(now);
+            return;
+        }
+        if (!ready) return;
+        enqueueMetricReads(); readController();
         if(!skipRssi && now>=nextRssi) readSignalStrength(now);
         if(!loadingController && faultsAvailable() && now>=nextFaultRead) readFaults();
+    }
+    private void readG1Values() {
+        for (G1Reading reading:G1Reading.values()) {
+            if (g1Retired.contains(reading)) continue;
+            BluetoothGattCharacteristic c=characteristic(G1Reading.SERVICE,reading.id);
+            if (c==null || (c.getProperties() & BluetoothGattCharacteristic.PROPERTY_READ)==0) {
+                retireG1(reading,"kein lesbares Merkmal");
+                continue;
+            }
+            queue.addOptional("R:"+reading.id,() -> gatt!=null && gatt.readCharacteristic(c),(ok,frame,error) -> {
+                if (!ok) { retireG1(reading,error); return; }
+                try {
+                    if (reading==G1Reading.FIRMWARE) {
+                        String version=G1Reading.firmware(frame);
+                        listener.onFirmware(version);
+                        log("G1 Firmware · "+version);
+                        g1Retired.add(reading);
+                    } else {
+                        listener.onMetric(reading.metricId,reading.metric(frame));
+                    }
+                    if (!g1Received) {
+                        g1Received=true;
+                        state("Stellar 2021 verbunden",g1Detail);
+                    }
+                } catch (IllegalArgumentException e) { retireG1(reading,e.getMessage()); }
+            },8000);
+        }
+    }
+    private void retireG1(G1Reading reading,String reason) {
+        g1Retired.add(reading);
+        log("G1 "+reading.label+" · "+reading.id+" · "+reason);
+        if (!g1Received && g1Retired.size()==G1Reading.values().length)
+            state("Stellar 2021 verbunden","Keine gültigen Fahrradwerte empfangen. Der Diagnoseexport zeigt den Status je Merkmal.");
     }
     void requestRideDiagnostics() {
         nextRssi=0; nextFaultRead=0;
@@ -414,7 +569,29 @@ public final class BleClient {
         if (level!=1 && level!=2 && !(level==0 && zeroSupported())) return;
         control("1556",level);
     }
+    private void controlG1(G1Reading reading,int value) {
+        checkG1Expiry();
+        if (!g1CanSwitch()) return;
+        g1Switching=true;
+        state("Stellar 2021 verbunden","Schaltbefehl wird übertragen …");
+        write(G1Reading.SERVICE,reading.id,new byte[]{(byte)value},(ok,unused,error) -> {
+            if (!ok) { g1Switching=false; g1Status("Schaltbefehl fehlgeschlagen. " + error); return; }
+            afterSession(100,() -> read(G1Reading.SERVICE,reading.id,(got,bytes,readError) -> {
+                g1Switching=false;
+                if (got) {
+                    try {
+                        double actual=reading.metric(bytes);
+                        listener.onMetric(reading.metricId,actual);
+                        g1Status(actual==value ? "Schaltzustand vom Fahrrad bestätigt." : "Das Fahrrad meldet einen anderen Schaltzustand.");
+                        return;
+                    } catch (IllegalArgumentException ignored) {}
+                }
+                g1Status("Schaltzustand konnte nicht vom Fahrrad zurückgelesen werden.");
+            }));
+        });
+    }
     private void control(String id,int value) {
+        if (modernConnected) { controlG1("1555".equals(id) ? G1Reading.LIGHT : G1Reading.ASSIST,value); return; }
         if (!ready || gatt==null || maintenanceBusy()) return;
         UUID uuid=Protocol.uuid(id);
         write(Protocol.METRICS,uuid,new byte[]{(byte)value},(ok,ignored,error) -> {
@@ -583,6 +760,11 @@ public final class BleClient {
     private void write(UUID service,UUID id,byte[] value,SerialQueue.Result result,Runnable onStarted) {
         byte[] copy=Arrays.copyOf(value,value.length);
         queue.add("W:"+id,() -> {
+            if (G1Reading.SERVICE.equals(service)) {
+                if (G1Share.AUTH.equals(id)) {
+                    if (g1Login==null || g1Login.state()!=G1Login.State.SUBSCRIBING || !g1Login.valid(System.currentTimeMillis())) return false;
+                } else if (!g1Authorized()) return false;
+            }
             BluetoothGattCharacteristic c=characteristic(service,id);
             if (c==null) return false;
             int type;
@@ -600,11 +782,14 @@ public final class BleClient {
         },result);
     }
     private void subscribe(UUID service,UUID id) {
+        subscribe(service,id,(ok,bytes,error) -> { if (!ok) log("Live-Meldungen für " + id + " nicht verfügbar; regelmäßiges Lesen bleibt aktiv."); });
+    }
+    private void subscribe(UUID service,UUID id,SerialQueue.Result result) {
         BluetoothGattCharacteristic c=characteristic(service,id);
-        if (c==null) return;
+        if (c==null) { result.complete(false,null,"Merkmal fehlt"); return; }
         boolean notify=(c.getProperties() & BluetoothGattCharacteristic.PROPERTY_NOTIFY)!=0;
         boolean indicate=(c.getProperties() & BluetoothGattCharacteristic.PROPERTY_INDICATE)!=0;
-        if ((!notify && !indicate) || c.getDescriptor(Protocol.CCCD)==null) return;
+        if ((!notify && !indicate) || c.getDescriptor(Protocol.CCCD)==null) { result.complete(false,null,"Benachrichtigungen fehlen"); return; }
         byte[] value=notify ? BluetoothGattDescriptor.ENABLE_NOTIFICATION_VALUE : BluetoothGattDescriptor.ENABLE_INDICATION_VALUE;
         queue.add("D:"+id,() -> {
             BluetoothGattCharacteristic current=characteristic(service,id);
@@ -613,7 +798,7 @@ public final class BleClient {
             if (descriptor==null) return false;
             if (Build.VERSION.SDK_INT>=33) return gatt.writeDescriptor(descriptor,value)==BluetoothStatusCodes.SUCCESS;
             descriptor.setValue(value); return gatt.writeDescriptor(descriptor);
-        },(ok,bytes,error) -> { if (!ok) log("Live-Meldungen für " + id + " nicht verfügbar; regelmäßiges Lesen bleibt aktiv."); });
+        },result);
     }
     private void metric(UUID uuid,byte[] bytes) {
         if (!ready) return;
@@ -697,7 +882,15 @@ public final class BleClient {
         }
         private void receivedNotification(BluetoothGatt source,BluetoothGattCharacteristic c,byte[] value) {
             byte[] copy=value==null ? null : value.clone(); UUID uuid=c.getUuid();
-            handler.post(() -> { if (source==gatt) metric(uuid,copy); });
+            handler.post(() -> {
+                if (source!=gatt) return;
+                if (modernConnected && G1Share.AUTH.equals(uuid)) {
+                    if (g1Login==null) return;
+                    G1Login.State before=g1Login.state();
+                    g1Login.reply(G1Share.accepted(copy));
+                    if (before!=g1Login.state()) showG1Result(g1Login);
+                } else metric(uuid,copy);
+            });
         }
     };
 }

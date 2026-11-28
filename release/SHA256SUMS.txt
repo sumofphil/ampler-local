@@ -1,1 +1,3 @@
 acc824fadde092680f55856ed10bd7f2350d3b216f01161f005002e587652730  Ampler_Local_0.2.1.apk
+b78667b6eb7f7e9c23de905d33a40d78d629e4bf6688cfbba65a849ae00a0f5d  Ampler_Local_0.2.5.apk
+15bca27f2d6ffef2b32a2611e263ea500cdd34f7d0edc9e6e74471b832847ad0  Ampler_Local_0.2.1_auf_0.2.5_QR.patch

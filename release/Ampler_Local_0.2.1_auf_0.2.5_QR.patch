@@ -1,0 +1,1606 @@
+diff --git a/README.md b/README.md
+index 8107016628fafbaa1657055764f6075b2865def9..4ff08d64d9acbf54a8d34b914a95c23434d8a692 100644
+--- a/README.md
++++ b/README.md
+@@ -1,4 +1,6 @@
+-# Ampler Local 0.2.1
++# Ampler Local 0.2.5
++
++Beim Stellar 2021 liest die App über das G1-Profil Akkustand, Kilometerstand, Licht, Unterstützungsstufe und Firmware. Unter **Rad → QR-Freigabe importieren** lässt sich ein Screenshot aus **Share Bike** auswählen. Die App prüft Fahrradkennung, Generation, Format und Ablauf und speichert den Zugangsschlüssel mit dem Android Keystore verschlüsselt. Anschließend **Fahrrad suchen** antippen und das eingeschaltete Rad auswählen. Erst nach passender ausgesendeter Kennung und bestätigter Anmeldung sind Licht und Stufe bedienbar. Jeder Schaltbefehl wird anhand des zurückgelesenen Zustands geprüft. Über **Freigabe entfernen** lässt sich der lokale Eintrag löschen. Die Bildauswahl benötigt weder Kamera- noch allgemeinen Fotozugriff.
+ 
+ Lokale Android-App für ältere Ampler-Räder mit Comodule-Bluetooth. Diese Version erweitert die persönliche Offline-App für den Stellar 2020 mit Controller 190220 und Modultyp 127. Die App braucht im Betrieb weder ein Konto noch eine Internetverbindung.
+ 
+@@ -64,8 +66,10 @@ python3 tools/build.py
+ python3 tools/build.py --offline
+ ```
+ 
+-Der Build führt beide JVM-Testsuiten aus, kompiliert Java gegen API 35, erstellt die Ressourcen und DEX-Datei, richtet die APK aus und prüft ihre Signatur. Die Ergebnisse liegen unter `build/Ampler_Local_0.2.1.apk` und `build/SHA256SUMS.txt`.
++Der Build führt beide JVM-Testsuiten aus, kompiliert Java gegen API 35, erstellt die Ressourcen und DEX-Datei, richtet die APK aus und prüft ihre Signatur. Die Ergebnisse liegen unter `build/Ampler_Local_0.2.5.apk` und `build/SHA256SUMS.txt`.
+ 
+ Ein separater Android-Instrumentierungstest steht unter `tests/android/DeviceFlows.java`. Er ist für einen leeren Emulator vorgesehen und erstellt dort Beispieldaten. `python3 tools/build_device_tests.py` erzeugt nach dem App-Build eine eigene Test-APK in `build/device-tests/tests.apk`. Diese Installationsdatei gehört ausschließlich zum Test. Die ausgelieferte App enthält keinen Einspeisepfad für simulierte Fahrdaten des Tests.
+ 
+ Für selbst gebaute Updates auf die persönliche Entwicklungsfassung vor dem Build die bisherige private Datei `signing/local-development.p12` einsetzen. Sie liegt auch im persönlichen Quellpaket von 0.2.0. Bei einem ersten Build ohne diese Datei erzeugt das Skript einen eigenen Entwicklungsschlüssel. Der Quellcode einschließlich Grafiken ist eigenständig. Die Lizenz steht in `LICENSE`.
++
++Der QR-Import verwendet ZXing Core 3.5.3 (Apache License 2.0). Die Lizenz liegt in den APK-Assets unter `ZXing-LICENSE.txt`.
+diff --git a/app/src/main/AndroidManifest.xml b/app/src/main/AndroidManifest.xml
+index 60e0fad5568372bc419edbf2664f2e915a9e695c..328b8bdf8e6cdaa8758604ec8f28bf82ae0b943b 100644
+--- a/app/src/main/AndroidManifest.xml
++++ b/app/src/main/AndroidManifest.xml
+@@ -1,6 +1,6 @@
+ <?xml version="1.0" encoding="utf-8"?>
+ <manifest xmlns:android="http://schemas.android.com/apk/res/android"
+-    package="de.philipp.amplerlocal" android:versionCode="5" android:versionName="0.2.1">
++    package="de.philipp.amplerlocal" android:versionCode="9" android:versionName="0.2.5">
+     <uses-sdk android:minSdkVersion="26" android:targetSdkVersion="35" />
+     <uses-feature android:name="android.hardware.bluetooth_le" android:required="true" />
+     <uses-permission android:name="android.permission.BLUETOOTH" android:maxSdkVersion="30" />
+diff --git a/app/src/main/assets/ZXing-LICENSE.txt b/app/src/main/assets/ZXing-LICENSE.txt
+new file mode 100644
+index 0000000000000000000000000000000000000000..d645695673349e3947e8e5ae42332d0ac3164cd7
+--- /dev/null
++++ b/app/src/main/assets/ZXing-LICENSE.txt
+@@ -0,0 +1,202 @@
++
++                                 Apache License
++                           Version 2.0, January 2004
++                        http://www.apache.org/licenses/
++
++   TERMS AND CONDITIONS FOR USE, REPRODUCTION, AND DISTRIBUTION
++
++   1. Definitions.
++
++      "License" shall mean the terms and conditions for use, reproduction,
++      and distribution as defined by Sections 1 through 9 of this document.
++
++      "Licensor" shall mean the copyright owner or entity authorized by
++      the copyright owner that is granting the License.
++
++      "Legal Entity" shall mean the union of the acting entity and all
++      other entities that control, are controlled by, or are under common
++      control with that entity. For the purposes of this definition,
++      "control" means (i) the power, direct or indirect, to cause the
++      direction or management of such entity, whether by contract or
++      otherwise, or (ii) ownership of fifty percent (50%) or more of the
++      outstanding shares, or (iii) beneficial ownership of such entity.
++
++      "You" (or "Your") shall mean an individual or Legal Entity
++      exercising permissions granted by this License.
++
++      "Source" form shall mean the preferred form for making modifications,
++      including but not limited to software source code, documentation
++      source, and configuration files.
++
++      "Object" form shall mean any form resulting from mechanical
++      transformation or translation of a Source form, including but
++      not limited to compiled object code, generated documentation,
++      and conversions to other media types.
++
++      "Work" shall mean the work of authorship, whether in Source or
++      Object form, made available under the License, as indicated by a
++      copyright notice that is included in or attached to the work
++      (an example is provided in the Appendix below).
++
++      "Derivative Works" shall mean any work, whether in Source or Object
++      form, that is based on (or derived from) the Work and for which the
++      editorial revisions, annotations, elaborations, or other modifications
++      represent, as a whole, an original work of authorship. For the purposes
++      of this License, Derivative Works shall not include works that remain
++      separable from, or merely link (or bind by name) to the interfaces of,
++      the Work and Derivative Works thereof.
++
++      "Contribution" shall mean any work of authorship, including
++      the original version of the Work and any modifications or additions
++      to that Work or Derivative Works thereof, that is intentionally
++      submitted to Licensor for inclusion in the Work by the copyright owner
++      or by an individual or Legal Entity authorized to submit on behalf of
++      the copyright owner. For the purposes of this definition, "submitted"
++      means any form of electronic, verbal, or written communication sent
++      to the Licensor or its representatives, including but not limited to
++      communication on electronic mailing lists, source code control systems,
++      and issue tracking systems that are managed by, or on behalf of, the
++      Licensor for the purpose of discussing and improving the Work, but
++      excluding communication that is conspicuously marked or otherwise
++      designated in writing by the copyright owner as "Not a Contribution."
++
++      "Contributor" shall mean Licensor and any individual or Legal Entity
++      on behalf of whom a Contribution has been received by Licensor and
++      subsequently incorporated within the Work.
++
++   2. Grant of Copyright License. Subject to the terms and conditions of
++      this License, each Contributor hereby grants to You a perpetual,
++      worldwide, non-exclusive, no-charge, royalty-free, irrevocable
++      copyright license to reproduce, prepare Derivative Works of,
++      publicly display, publicly perform, sublicense, and distribute the
++      Work and such Derivative Works in Source or Object form.
++
++   3. Grant of Patent License. Subject to the terms and conditions of
++      this License, each Contributor hereby grants to You a perpetual,
++      worldwide, non-exclusive, no-charge, royalty-free, irrevocable
++      (except as stated in this section) patent license to make, have made,
++      use, offer to sell, sell, import, and otherwise transfer the Work,
++      where such license applies only to those patent claims licensable
++      by such Contributor that are necessarily infringed by their
++      Contribution(s) alone or by combination of their Contribution(s)
++      with the Work to which such Contribution(s) was submitted. If You
++      institute patent litigation against any entity (including a
++      cross-claim or counterclaim in a lawsuit) alleging that the Work
++      or a Contribution incorporated within the Work constitutes direct
++      or contributory patent infringement, then any patent licenses
++      granted to You under this License for that Work shall terminate
++      as of the date such litigation is filed.
++
++   4. Redistribution. You may reproduce and distribute copies of the
++      Work or Derivative Works thereof in any medium, with or without
++      modifications, and in Source or Object form, provided that You
++      meet the following conditions:
++
++      (a) You must give any other recipients of the Work or
++          Derivative Works a copy of this License; and
++
++      (b) You must cause any modified files to carry prominent notices
++          stating that You changed the files; and
++
++      (c) You must retain, in the Source form of any Derivative Works
++          that You distribute, all copyright, patent, trademark, and
++          attribution notices from the Source form of the Work,
++          excluding those notices that do not pertain to any part of
++          the Derivative Works; and
++
++      (d) If the Work includes a "NOTICE" text file as part of its
++          distribution, then any Derivative Works that You distribute must
++          include a readable copy of the attribution notices contained
++          within such NOTICE file, excluding those notices that do not
++          pertain to any part of the Derivative Works, in at least one
++          of the following places: within a NOTICE text file distributed
++          as part of the Derivative Works; within the Source form or
++          documentation, if provided along with the Derivative Works; or,
++          within a display generated by the Derivative Works, if and
++          wherever such third-party notices normally appear. The contents
++          of the NOTICE file are for informational purposes only and
++          do not modify the License. You may add Your own attribution
++          notices within Derivative Works that You distribute, alongside
++          or as an addendum to the NOTICE text from the Work, provided
++          that such additional attribution notices cannot be construed
++          as modifying the License.
++
++      You may add Your own copyright statement to Your modifications and
++      may provide additional or different license terms and conditions
++      for use, reproduction, or distribution of Your modifications, or
++      for any such Derivative Works as a whole, provided Your use,
++      reproduction, and distribution of the Work otherwise complies with
++      the conditions stated in this License.
++
++   5. Submission of Contributions. Unless You explicitly state otherwise,
++      any Contribution intentionally submitted for inclusion in the Work
++      by You to the Licensor shall be under the terms and conditions of
++      this License, without any additional terms or conditions.
++      Notwithstanding the above, nothing herein shall supersede or modify
++      the terms of any separate license agreement you may have executed
++      with Licensor regarding such Contributions.
++
++   6. Trademarks. This License does not grant permission to use the trade
++      names, trademarks, service marks, or product names of the Licensor,
++      except as required for reasonable and customary use in describing the
++      origin of the Work and reproducing the content of the NOTICE file.
++
++   7. Disclaimer of Warranty. Unless required by applicable law or
++      agreed to in writing, Licensor provides the Work (and each
++      Contributor provides its Contributions) on an "AS IS" BASIS,
++      WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or
++      implied, including, without limitation, any warranties or conditions
++      of TITLE, NON-INFRINGEMENT, MERCHANTABILITY, or FITNESS FOR A
++      PARTICULAR PURPOSE. You are solely responsible for determining the
++      appropriateness of using or redistributing the Work and assume any
++      risks associated with Your exercise of permissions under this License.
++
++   8. Limitation of Liability. In no event and under no legal theory,
++      whether in tort (including negligence), contract, or otherwise,
++      unless required by applicable law (such as deliberate and grossly
++      negligent acts) or agreed to in writing, shall any Contributor be
++      liable to You for damages, including any direct, indirect, special,
++      incidental, or consequential damages of any character arising as a
++      result of this License or out of the use or inability to use the
++      Work (including but not limited to damages for loss of goodwill,
++      work stoppage, computer failure or malfunction, or any and all
++      other commercial damages or losses), even if such Contributor
++      has been advised of the possibility of such damages.
++
++   9. Accepting Warranty or Additional Liability. While redistributing
++      the Work or Derivative Works thereof, You may choose to offer,
++      and charge a fee for, acceptance of support, warranty, indemnity,
++      or other liability obligations and/or rights consistent with this
++      License. However, in accepting such obligations, You may act only
++      on Your own behalf and on Your sole responsibility, not on behalf
++      of any other Contributor, and only if You agree to indemnify,
++      defend, and hold each Contributor harmless for any liability
++      incurred by, or claims asserted against, such Contributor by reason
++      of your accepting any such warranty or additional liability.
++
++   END OF TERMS AND CONDITIONS
++
++   APPENDIX: How to apply the Apache License to your work.
++
++      To apply the Apache License to your work, attach the following
++      boilerplate notice, with the fields enclosed by brackets "[]"
++      replaced with your own identifying information. (Don't include
++      the brackets!)  The text should be enclosed in the appropriate
++      comment syntax for the file format. We also recommend that a
++      file or class name and description of purpose be included on the
++      same "printed page" as the copyright notice for easier
++      identification within third-party archives.
++
++   Copyright [yyyy] [name of copyright owner]
++
++   Licensed under the Apache License, Version 2.0 (the "License");
++   you may not use this file except in compliance with the License.
++   You may obtain a copy of the License at
++
++       http://www.apache.org/licenses/LICENSE-2.0
++
++   Unless required by applicable law or agreed to in writing, software
++   distributed under the License is distributed on an "AS IS" BASIS,
++   WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
++   See the License for the specific language governing permissions and
++   limitations under the License.
+diff --git a/app/src/main/java/de/philipp/amplerlocal/BikeApp.java b/app/src/main/java/de/philipp/amplerlocal/BikeApp.java
+index 382e9f1f07428fe7c067125152f78e66d571cf4b..dc2339ddc80a605947eb38157006241ea6d5bff8 100644
+--- a/app/src/main/java/de/philipp/amplerlocal/BikeApp.java
++++ b/app/src/main/java/de/philipp/amplerlocal/BikeApp.java
+@@ -24,6 +24,10 @@ public final class BikeApp extends Application implements BleClient.Listener {
+     private final LoadDrop loadDrop=new LoadDrop();
+     private SharedPreferences history;
+     MainActivity screen;
++    private final java.util.concurrent.ExecutorService shareImports=java.util.concurrent.Executors.newSingleThreadExecutor();
++    private final android.os.Handler main=new android.os.Handler(android.os.Looper.getMainLooper());
++    boolean importingShare;
++    String shareNotice="";
+     RideService trip;
+     boolean startingTrip;
+     String tripMessage="";
+@@ -45,6 +49,30 @@ public final class BikeApp extends Application implements BleClient.Listener {
+             new NotificationChannel("wartung","Wartungserinnerungen",NotificationManager.IMPORTANCE_DEFAULT));
+         ble=new BleClient(this,this);
+     }
++    void importShare(android.net.Uri image) {
++        if (importingShare) return;
++        importingShare=true; shareNotice="QR-Code wird gelesen …";
++        if (screen!=null) screen.showShares();
++        shareImports.execute(() -> {
++            String message, bikeId=null;
++            try {
++                G1Share grant=ShareImage.read(getContentResolver(),image);
++                ble.shares.put(grant);
++                bikeId=grant.bikeId;
++                message="Freigabe gespeichert. Wähle dein Rad über „Fahrrad suchen“.";
++            } catch (G1Share.Invalid e) { message=e.getMessage(); }
++            catch (java.io.IOException | SecurityException e) { message="Bildzugriff oder Speichern fehlgeschlagen. Bitte erneut auswählen."; }
++            catch (java.security.GeneralSecurityException e) { message="Freigabe konnte nicht sicher gespeichert werden. Entsperre das Handy und versuche es erneut."; }
++            catch (RuntimeException e) { message="Der QR-Import konnte nicht abgeschlossen werden."; }
++            final String imported=bikeId, result=message;
++            main.post(() -> {
++                if (imported!=null) ble.shareChanged(imported);
++                importingShare=false; shareNotice=result;
++                if (screen!=null) screen.showShares();
++            });
++        });
++    }
++
+     void attach(MainActivity activity) {
+         screen=activity;
+         activity.onState(title,detail,ble.isReady());
+@@ -67,7 +95,7 @@ public final class BikeApp extends Application implements BleClient.Listener {
+     @Override public void onState(String title,String detail,boolean ready) {
+         if(!title.equals(this.title)) journal.note(Signal.LINK,title);
+         this.title=title; this.detail=detail;
+-        if (!ready) { resetLive(); if (trip!=null) trip.linkLost(); }
++        if (!ready && !ble.modernConnected()) { resetLive(); if (trip!=null) trip.linkLost(); }
+         else if (!deviceKey.equals(bike())) { deviceKey=bike(); refreshRange(); }
+         if ("Verbinden".equals(title)) { firmware=""; if (screen!=null) screen.showFirmware(""); }
+         if (screen!=null) screen.onState(title,detail,ready);
+diff --git a/app/src/main/java/de/philipp/amplerlocal/BleClient.java b/app/src/main/java/de/philipp/amplerlocal/BleClient.java
+index 44a18f68a6b585c683f2931d80e328d43c0b9f42..29034ff4ea3e34b0181f4ff27b907f4e349640a3 100644
+--- a/app/src/main/java/de/philipp/amplerlocal/BleClient.java
++++ b/app/src/main/java/de/philipp/amplerlocal/BleClient.java
+@@ -23,6 +23,7 @@ import android.os.Handler;
+ import android.os.Looper;
+ import java.util.ArrayList;
+ import java.util.Arrays;
++import java.util.EnumSet;
+ import java.util.LinkedHashMap;
+ import java.util.Locale;
+ import java.util.Map;
+@@ -51,7 +52,10 @@ public final class BleClient {
+         public final BluetoothDevice device;
+         public final String name;
+         public final int rssi;
+-        FoundDevice(BluetoothDevice device, String name, int rssi) {
++        final String bikeId;
++        final long seenAt;
++        FoundDevice(BluetoothDevice device, String name, int rssi, String bikeId) {
++            this.bikeId=bikeId; this.seenAt=android.os.SystemClock.elapsedRealtime();
+             this.device=device; this.name=name; this.rssi=rssi;
+         }
+     }
+@@ -60,6 +64,11 @@ public final class BleClient {
+     private final Handler handler = new Handler(Looper.getMainLooper());
+     private final BluetoothAdapter adapter;
+     private final SharedPreferences preferences;
++    final G1ShareStore shares;
++    private String selectedBikeId, scanForId;
++    private G1Login g1Login;
++    private boolean g1Switching;
++    private String g1Detail;
+     private final SerialQueue queue;
+     private final SerialQueue.Scheduler scheduler;
+     private final Map<String, FoundDevice> devices = new LinkedHashMap<>();
+@@ -92,6 +101,11 @@ public final class BleClient {
+     private final Runnable endScan = () -> stopScan();
+     private final Runnable poll = new Runnable() {
+         @Override public void run() {
++            if(modernConnected && gatt!=null) {
++                refresh();
++                handler.postDelayed(this,15000);
++                return;
++            }
+             if (!ready || gatt == null || maintenance.busy()) return;
+             if (!extraBusy && queue.isIdle()) refresh();
+             handler.postDelayed(this, 5000);
+@@ -102,6 +116,7 @@ public final class BleClient {
+         this.context=context.getApplicationContext(); this.listener=listener;
+         BluetoothManager manager=(BluetoothManager) context.getSystemService(Context.BLUETOOTH_SERVICE);
+         adapter=manager == null ? null : manager.getAdapter();
++        shares=new G1ShareStore(context);
+         preferences=context.getSharedPreferences("local_bike",Context.MODE_PRIVATE);
+         scheduler=(task,ms) -> {
+             handler.postDelayed(task,ms); return () -> handler.removeCallbacks(task);
+@@ -111,7 +126,7 @@ public final class BleClient {
+             if (maintenance.restartDispatched()) { finishRestart(false,error); return; }
+             if (!recoverBootstrap(error)) fail(error + ". Bitte erneut verbinden.");
+         },8000,120);
+-        log("Ampler Local 0.2.1 · Android " + Build.VERSION.RELEASE + " (API " + Build.VERSION.SDK_INT + ")");
++        log("Ampler Local 0.2.5 · Android " + Build.VERSION.RELEASE + " (API " + Build.VERSION.SDK_INT + ")");
+         log("Lokaler Betrieb · keine Internetberechtigung · kein Konto");
+     }
+     public boolean available() { return adapter != null; }
+@@ -119,10 +134,12 @@ public final class BleClient {
+         try { return adapter != null && adapter.isEnabled(); }
+         catch (SecurityException e) { return false; }
+     }
+-    public boolean connecting() { return !stopped && gatt!=null && !ready; }
++    public boolean connecting() { return !stopped && gatt!=null && !ready && !modernConnected; }
+     public boolean isReady() { return ready; }
+     public boolean maintenanceBusy() { return maintenance.busy() || extraBusy; }
+-    public boolean zeroSupported() { return ready && controllerFirmware != null && controllerFirmware >= 170106; }
++    boolean g1Authorized() { return modernConnected && g1Login!=null && g1Login.authorized(System.currentTimeMillis()); }
++    boolean g1CanSwitch() { return g1Authorized() && !g1Switching; }
++    public boolean zeroSupported() { return g1CanSwitch() || ready && controllerFirmware != null && controllerFirmware >= 170106; }
+     private boolean property(String id,int required) {
+         BluetoothGattCharacteristic c=characteristic(Protocol.METRICS,Protocol.uuid(id));
+         return c!=null && (c.getProperties() & required)==required;
+@@ -150,7 +167,11 @@ public final class BleClient {
+     public boolean canCalibrate() { return maintenanceSupported(MaintenanceSession.Action.CALIBRATE); }
+     public String lastName() { return preferences.getString("name","Mein Ampler"); }
+     public String lastAddress() { return preferences.getString("address",null); }
+-    public void forget() { preferences.edit().clear().apply(); }
++    public void forget() {
++        String id=preferences.getString("g1BikeId",null);
++        if (id!=null) shares.remove(id);
++        preferences.edit().clear().apply();
++    }
+     public void log(String message) { listener.onLog(message); }
+     private void state(String title,String detail) { listener.onState(title,detail,ready); }
+     public void scan(boolean all) {
+@@ -173,6 +194,7 @@ public final class BleClient {
+         }
+     }
+     public void stopScan() {
++        scanForId=null;
+         handler.removeCallbacks(endScan);
+         if (scanning && scanner!=null) {
+             try { scanner.stopScan(scanCallback); } catch (RuntimeException ignored) {}
+@@ -203,15 +225,19 @@ public final class BleClient {
+             String name=record==null ? null : record.getDeviceName();
+             if (name==null) name=result.getDevice().getName();
+             boolean known=name!=null && name.toLowerCase(Locale.ROOT).contains("ampler");
++            String bikeId=null;
+             if (record!=null) {
++                bikeId=G1Share.advertisedId(record.getManufacturerSpecificData(0x0a00),record.getManufacturerSpecificData(0x020f));
++                known |= bikeId!=null;
+                 known |= record.getManufacturerSpecificData(527)!=null || record.getManufacturerSpecificData(65535)!=null;
+                 if (record.getServiceUuids()!=null)
+                     for (android.os.ParcelUuid uuid:record.getServiceUuids())
+-                        known |= uuid.getUuid().equals(Protocol.METRICS) || uuid.getUuid().equals(Protocol.SECURITY);
++                        known |= uuid.getUuid().equals(Protocol.METRICS) || uuid.getUuid().equals(Protocol.SECURITY) || uuid.getUuid().equals(G1Reading.SERVICE);
+             }
+             if (!known && !showAll) return;
+             if (name==null || name.trim().isEmpty()) name="BLE-Gerät";
+-            FoundDevice found=new FoundDevice(result.getDevice(),name,result.getRssi());
++            FoundDevice found=new FoundDevice(result.getDevice(),name,result.getRssi(),bikeId);
++            if (bikeId!=null && bikeId.equals(scanForId)) { connect(found); return; }
+             devices.put(found.device.getAddress(),found);
+             listener.onDevices(new ArrayList<>(devices.values()),true);
+         } catch (SecurityException e) { stopScan(); state("Berechtigung fehlt","Bitte Geräte in der Nähe erlauben."); }
+@@ -219,17 +245,28 @@ public final class BleClient {
+     public void connectLast() {
+         String address=lastAddress();
+         if (address==null) return;
++        String lastId=preferences.getString("g1BikeId",null);
++        if (lastId!=null && shares.active(System.currentTimeMillis()).containsKey(lastId)) {
++            scan(false);
++            if (scanning) scanForId=lastId;
++            return;
++        }
+         try { scanSession=false; connect(adapter.getRemoteDevice(address),lastName()); }
+         catch (RuntimeException e) { fail("Gespeichertes Fahrrad nicht erreichbar. Bitte neu suchen."); }
+     }
+-    public void connect(BluetoothDevice device,String name) {
++    void connect(FoundDevice found) {
++        String id=android.os.SystemClock.elapsedRealtime()-found.seenAt <= 60000 ? found.bikeId : null;
++        connect(found.device,found.name,id);
++    }
++    public void connect(BluetoothDevice device,String name) { connect(device,name,null); }
++    private void connect(BluetoothDevice device,String name,String id) {
+         if(!scanSession) listener.onDiagnosticSession();
+         scanSession=false;
+-        startConnection(device,name,0);
++        startConnection(device,name,id,0);
+     }
+-    private void startConnection(BluetoothDevice device,String name,int recovery) {
++    private void startConnection(BluetoothDevice device,String name,String id,int recovery) {
+         stopScan(); disconnect(false); stopped=false; stateWasReady=false;
+-        targetDevice=device; targetName=name; recoveryAttempt=recovery;
++        selectedBikeId=id; targetDevice=device; targetName=name; recoveryAttempt=recovery;
+         initializing=false; firmwareProbeWorked=false;
+         final int token=++session;
+         state("Verbinden",name + " · Bluetooth-Verbindung wird aufgebaut …");
+@@ -240,7 +277,7 @@ public final class BleClient {
+                 BluetoothDevice.PHY_LE_1M_MASK,handler);
+             if (gatt==null) { fail("Android konnte keine Bluetooth-Verbindung anlegen."); return; }
+             handler.postDelayed(() -> {
+-                if (session==token && !ready && !stopped) fail("Verbindungsaufbau dauert zu lange. Rad einschalten und erneut versuchen.");
++                if (session==token && !ready && !modernConnected && !stopped) fail("Verbindungsaufbau dauert zu lange. Rad einschalten und erneut versuchen.");
+             },60000);
+         } catch (RuntimeException e) { fail("Verbindung fehlgeschlagen: " + e.getMessage()); }
+     }
+@@ -249,19 +286,20 @@ public final class BleClient {
+         handler.postDelayed(() -> { if (token==session && gatt!=null && !stopped) work.run(); },delay);
+     }
+     private boolean recoverBootstrap(String reason) {
+-        if (ready || stopped || gatt==null || recoveryAttempt>=1 || targetDevice==null) return false;
+-        BluetoothDevice device=targetDevice; String name=targetName;
++        if (ready || modernConnected || stopped || gatt==null || recoveryAttempt>=1 || targetDevice==null) return false;
++        BluetoothDevice device=targetDevice; String name=targetName, id=selectedBikeId;
+         log("Initialisierung fehlgeschlagen: " + reason);
+         disconnect(false);
+         final int token=session;
+         log("Einmaliger frischer Verbindungsaufbau nach 1800 ms");
+         state("Erneut verbinden","Bluetooth-Verbindung wird einmal neu aufgebaut …");
+-        handler.postDelayed(() -> { if (token==session) startConnection(device,name,1); },1800);
++        handler.postDelayed(() -> { if (token==session) startConnection(device,name,id,1); },1800);
+         return true;
+     }
+     public void disconnect(boolean announce) {
+         boolean hadConnection=gatt!=null;
+-        ++session; stopped=true; ready=false;
++        ++session; stopped=true; ready=false; modernConnected=false;
++        g1Retired.clear(); g1Received=false; g1Login=null; selectedBikeId=null; g1Switching=false; g1Detail=null;
+         handler.removeCallbacks(poll); queue.clear();
+         maintenance.reset(); controllerFirmware=null; module=-1; loadingController=false; nextControllerProbe=0; extraBusy=false;
+         nextRssi=0; nextFaultRead=0; skipRssi=false;
+@@ -287,6 +325,10 @@ public final class BleClient {
+         log("FEHLER: " + message); disconnect(false); scanSession=false;
+         state("Verbindung unterbrochen",message); listener.onDiagnosticEnd();
+     }
++    private boolean modernConnected;
++    private final EnumSet<G1Reading> g1Retired=EnumSet.noneOf(G1Reading.class);
++    private boolean g1Received;
++    boolean modernConnected() { return modernConnected; }
+     private void servicesDiscovered() {
+         if (gatt==null || initializing) return;
+         initializing=true;
+@@ -297,6 +339,15 @@ public final class BleClient {
+                 log("  " + c.getUuid() + " Eigenschaften 0x" + Integer.toHexString(c.getProperties()) + " Instanz " + c.getInstanceId());
+         }
+         if (characteristic(Protocol.SECURITY,Protocol.CHALLENGE)==null || characteristic(Protocol.SECURITY,Protocol.HASH)==null || characteristic(Protocol.SECURITY,Protocol.AUTH)==null) {
++            if(gatt.getService(G1Reading.SERVICE)!=null) {
++                modernConnected=true;
++                rememberBike();
++                log("G1-Profil erkannt. Akku, Kilometerstand, Lichtzustand, Unterstützungsstufe und Firmware werden lokal angefragt.");
++                listener.onMaintenance("G1 · Die Werkstattfunktionen sind für dieses Profil nicht verfügbar.");
++                startG1Share();
++                handler.post(poll);
++                return;
++            }
+             fail("Das erwartete alte Comodule-Anmeldeprotokoll fehlt. Die Dienste stehen im Diagnoseprotokoll."); return;
+         }
+         state("Verbindung prüfen","Normale Geräteinformation wird vor der Anmeldung gelesen …");
+@@ -311,6 +362,62 @@ public final class BleClient {
+             afterSession(300,() -> authenticate(0));
+         }));
+     }
++    void shareChanged(String bikeId) {
++        if (modernConnected && bikeId.equals(selectedBikeId)) disconnect(true);
++    }
++
++    private void g1Status(String detail) {
++        g1Detail=detail;
++        log("G1 · " + detail);
++        state("Stellar 2021 verbunden",detail);
++    }
++
++    private void startG1Share() {
++        if (selectedBikeId==null) {
++            g1Status("Lesemodus. Für die QR-Anmeldung das Rad über „Fahrrad suchen“ mit seiner Bluetooth-ID auswählen.");
++            return;
++        }
++        G1Share share;
++        try { share=shares.get(selectedBikeId,System.currentTimeMillis()); }
++        catch (Exception e) { g1Status("Freigabe auf diesem Handy nicht lesbar. Bitte erneut importieren."); return; }
++        if (share==null) { g1Status("Lesemodus. Für dieses Fahrrad fehlt eine gültige QR-Freigabe."); return; }
++        G1Login login=new G1Login(share.expires);
++        g1Login=login;
++        g1Status("Freigabe zugeordnet. Anmeldung am Fahrrad läuft …");
++        subscribe(G1Reading.SERVICE,G1Share.AUTH,(ok,unused,error) -> {
++            if (login!=g1Login) return;
++            if (!ok) { login.deny(); g1Status("Anmeldung nicht möglich. Bluetooth-Benachrichtigung fehlgeschlagen."); return; }
++            write(G1Reading.SERVICE,G1Share.AUTH,share.auth,(written,ignored,writeError) -> {
++                if (login!=g1Login) return;
++                login.written(written);
++                if (!written) { g1Status("Fahrrad-Anmeldung konnte nicht übertragen werden."); return; }
++                showG1Result(login);
++            },() -> {
++                login.sent();
++                afterSession(8000,() -> {
++                    if (login!=g1Login || login.state()!=G1Login.State.WAITING && login.state()!=G1Login.State.SENT) return;
++                    login.deny(); g1Status("Keine Anmeldebestätigung vom Fahrrad. Die Werte bleiben lesbar.");
++                });
++            });
++        });
++    }
++
++    private void showG1Result(G1Login login) {
++        if (login.state()==G1Login.State.ACCEPTED) {
++            if (!login.valid(System.currentTimeMillis())) { checkG1Expiry(); return; }
++            g1Status("Anmeldung vom Fahrrad bestätigt. Licht und Unterstützung sind bedienbar.");
++            afterSession(login.expires-System.currentTimeMillis(),this::checkG1Expiry);
++        } else if (login.state()==G1Login.State.DENIED) {
++            g1Status("Fahrrad hat die Anmeldung nicht bestätigt. Die Werte bleiben lesbar.");
++        }
++    }
++
++    private void checkG1Expiry() {
++        if (g1Login!=null && g1Login.state()!=G1Login.State.DENIED && !g1Login.valid(System.currentTimeMillis())) {
++            g1Login.deny(); g1Status("QR-Freigabe abgelaufen. Bitte eine neue Freigabe importieren.");
++        }
++    }
++
+     private void authenticate(int attempt) {
+         read(Protocol.SECURITY,Protocol.CHALLENGE,(ok,challenge,error) -> {
+             if (!ok) {
+@@ -339,9 +446,7 @@ public final class BleClient {
+     }
+     private void authenticated() {
+         ready=true; stateWasReady=true;
+-        String name="Mein Ampler";
+-        try { if (gatt.getDevice().getName()!=null) name=gatt.getDevice().getName(); } catch (SecurityException ignored) {}
+-        preferences.edit().putString("address",gatt.getDevice().getAddress()).putString("name",name).apply();
++        String name=rememberBike();
+         log("Lokale Anmeldung erfolgreich");
+         state("Verbunden",name + " · Daten werden direkt vom Fahrrad gelesen.");
+         enqueueMetricReads();
+@@ -353,6 +458,16 @@ public final class BleClient {
+         readController();
+         handler.removeCallbacks(poll); handler.postDelayed(poll,5000);
+     }
++    private String rememberBike() {
++        String name="Mein Ampler";
++        try { if (gatt.getDevice().getName()!=null) name=gatt.getDevice().getName(); } catch (SecurityException ignored) {}
++        String address=gatt.getDevice().getAddress();
++        SharedPreferences.Editor saved=preferences.edit().putString("address",address).putString("name",name);
++        if (modernConnected && selectedBikeId!=null) saved.putString("g1BikeId",selectedBikeId);
++        else if (!modernConnected || !address.equals(lastAddress())) saved.remove("g1BikeId");
++        saved.apply();
++        return name;
++    }
+     private void readController() {
+         if (controllerFirmware!=null || loadingController || maintenanceBusy()
+             || android.os.SystemClock.elapsedRealtime()<nextControllerProbe
+@@ -381,12 +496,52 @@ public final class BleClient {
+         listener.onMaintenance("Controllerinformation noch nicht verfügbar. Die App versucht es erneut.");
+     }
+     public void refresh() {
+-        if (!ready || gatt==null || maintenanceBusy() || !queue.isIdle()) return;
+-        enqueueMetricReads(); readController();
++        if (gatt==null || maintenanceBusy() || !queue.isIdle()) return;
+         long now=android.os.SystemClock.elapsedRealtime();
++        if (modernConnected) {
++            checkG1Expiry();
++            readG1Values();
++            if (!skipRssi && now>=nextRssi) readSignalStrength(now);
++            return;
++        }
++        if (!ready) return;
++        enqueueMetricReads(); readController();
+         if(!skipRssi && now>=nextRssi) readSignalStrength(now);
+         if(!loadingController && faultsAvailable() && now>=nextFaultRead) readFaults();
+     }
++    private void readG1Values() {
++        for (G1Reading reading:G1Reading.values()) {
++            if (g1Retired.contains(reading)) continue;
++            BluetoothGattCharacteristic c=characteristic(G1Reading.SERVICE,reading.id);
++            if (c==null || (c.getProperties() & BluetoothGattCharacteristic.PROPERTY_READ)==0) {
++                retireG1(reading,"kein lesbares Merkmal");
++                continue;
++            }
++            queue.addOptional("R:"+reading.id,() -> gatt!=null && gatt.readCharacteristic(c),(ok,frame,error) -> {
++                if (!ok) { retireG1(reading,error); return; }
++                try {
++                    if (reading==G1Reading.FIRMWARE) {
++                        String version=G1Reading.firmware(frame);
++                        listener.onFirmware(version);
++                        log("G1 Firmware · "+version);
++                        g1Retired.add(reading);
++                    } else {
++                        listener.onMetric(reading.metricId,reading.metric(frame));
++                    }
++                    if (!g1Received) {
++                        g1Received=true;
++                        state("Stellar 2021 verbunden",g1Detail);
++                    }
++                } catch (IllegalArgumentException e) { retireG1(reading,e.getMessage()); }
++            },8000);
++        }
++    }
++    private void retireG1(G1Reading reading,String reason) {
++        g1Retired.add(reading);
++        log("G1 "+reading.label+" · "+reading.id+" · "+reason);
++        if (!g1Received && g1Retired.size()==G1Reading.values().length)
++            state("Stellar 2021 verbunden","Keine gültigen Fahrradwerte empfangen. Der Diagnoseexport zeigt den Status je Merkmal.");
++    }
+     void requestRideDiagnostics() {
+         nextRssi=0; nextFaultRead=0;
+     }
+@@ -414,7 +569,29 @@ public final class BleClient {
+         if (level!=1 && level!=2 && !(level==0 && zeroSupported())) return;
+         control("1556",level);
+     }
++    private void controlG1(G1Reading reading,int value) {
++        checkG1Expiry();
++        if (!g1CanSwitch()) return;
++        g1Switching=true;
++        state("Stellar 2021 verbunden","Schaltbefehl wird übertragen …");
++        write(G1Reading.SERVICE,reading.id,new byte[]{(byte)value},(ok,unused,error) -> {
++            if (!ok) { g1Switching=false; g1Status("Schaltbefehl fehlgeschlagen. " + error); return; }
++            afterSession(100,() -> read(G1Reading.SERVICE,reading.id,(got,bytes,readError) -> {
++                g1Switching=false;
++                if (got) {
++                    try {
++                        double actual=reading.metric(bytes);
++                        listener.onMetric(reading.metricId,actual);
++                        g1Status(actual==value ? "Schaltzustand vom Fahrrad bestätigt." : "Das Fahrrad meldet einen anderen Schaltzustand.");
++                        return;
++                    } catch (IllegalArgumentException ignored) {}
++                }
++                g1Status("Schaltzustand konnte nicht vom Fahrrad zurückgelesen werden.");
++            }));
++        });
++    }
+     private void control(String id,int value) {
++        if (modernConnected) { controlG1("1555".equals(id) ? G1Reading.LIGHT : G1Reading.ASSIST,value); return; }
+         if (!ready || gatt==null || maintenanceBusy()) return;
+         UUID uuid=Protocol.uuid(id);
+         write(Protocol.METRICS,uuid,new byte[]{(byte)value},(ok,ignored,error) -> {
+@@ -583,6 +760,11 @@ public final class BleClient {
+     private void write(UUID service,UUID id,byte[] value,SerialQueue.Result result,Runnable onStarted) {
+         byte[] copy=Arrays.copyOf(value,value.length);
+         queue.add("W:"+id,() -> {
++            if (G1Reading.SERVICE.equals(service)) {
++                if (G1Share.AUTH.equals(id)) {
++                    if (g1Login==null || g1Login.state()!=G1Login.State.SUBSCRIBING || !g1Login.valid(System.currentTimeMillis())) return false;
++                } else if (!g1Authorized()) return false;
++            }
+             BluetoothGattCharacteristic c=characteristic(service,id);
+             if (c==null) return false;
+             int type;
+@@ -600,11 +782,14 @@ public final class BleClient {
+         },result);
+     }
+     private void subscribe(UUID service,UUID id) {
++        subscribe(service,id,(ok,bytes,error) -> { if (!ok) log("Live-Meldungen für " + id + " nicht verfügbar; regelmäßiges Lesen bleibt aktiv."); });
++    }
++    private void subscribe(UUID service,UUID id,SerialQueue.Result result) {
+         BluetoothGattCharacteristic c=characteristic(service,id);
+-        if (c==null) return;
++        if (c==null) { result.complete(false,null,"Merkmal fehlt"); return; }
+         boolean notify=(c.getProperties() & BluetoothGattCharacteristic.PROPERTY_NOTIFY)!=0;
+         boolean indicate=(c.getProperties() & BluetoothGattCharacteristic.PROPERTY_INDICATE)!=0;
+-        if ((!notify && !indicate) || c.getDescriptor(Protocol.CCCD)==null) return;
++        if ((!notify && !indicate) || c.getDescriptor(Protocol.CCCD)==null) { result.complete(false,null,"Benachrichtigungen fehlen"); return; }
+         byte[] value=notify ? BluetoothGattDescriptor.ENABLE_NOTIFICATION_VALUE : BluetoothGattDescriptor.ENABLE_INDICATION_VALUE;
+         queue.add("D:"+id,() -> {
+             BluetoothGattCharacteristic current=characteristic(service,id);
+@@ -613,7 +798,7 @@ public final class BleClient {
+             if (descriptor==null) return false;
+             if (Build.VERSION.SDK_INT>=33) return gatt.writeDescriptor(descriptor,value)==BluetoothStatusCodes.SUCCESS;
+             descriptor.setValue(value); return gatt.writeDescriptor(descriptor);
+-        },(ok,bytes,error) -> { if (!ok) log("Live-Meldungen für " + id + " nicht verfügbar; regelmäßiges Lesen bleibt aktiv."); });
++        },result);
+     }
+     private void metric(UUID uuid,byte[] bytes) {
+         if (!ready) return;
+@@ -697,7 +882,15 @@ public final class BleClient {
+         }
+         private void receivedNotification(BluetoothGatt source,BluetoothGattCharacteristic c,byte[] value) {
+             byte[] copy=value==null ? null : value.clone(); UUID uuid=c.getUuid();
+-            handler.post(() -> { if (source==gatt) metric(uuid,copy); });
++            handler.post(() -> {
++                if (source!=gatt) return;
++                if (modernConnected && G1Share.AUTH.equals(uuid)) {
++                    if (g1Login==null) return;
++                    G1Login.State before=g1Login.state();
++                    g1Login.reply(G1Share.accepted(copy));
++                    if (before!=g1Login.state()) showG1Result(g1Login);
++                } else metric(uuid,copy);
++            });
+         }
+     };
+ }
+diff --git a/app/src/main/java/de/philipp/amplerlocal/DiagnosticJournal.java b/app/src/main/java/de/philipp/amplerlocal/DiagnosticJournal.java
+index 313471bc8d5bc25407053ecc1ed3413fca1d2c52..b2b6124ce9867183318463e7bff7d918243f8b00 100644
+--- a/app/src/main/java/de/philipp/amplerlocal/DiagnosticJournal.java
++++ b/app/src/main/java/de/philipp/amplerlocal/DiagnosticJournal.java
+@@ -189,7 +189,7 @@ final class DiagnosticJournal {
+         return text.toString();
+     }
+     void writeReport(Writer out,long ride,long session,long through,String fallback) throws IOException {
+-        out.write("Ampler Local 0.2.1 · "+(ride>0?"Fahrtdiagnose "+ride:"Verbindungsdiagnose")+"\n");
++        out.write("Ampler Local 0.2.5 · "+(ride>0?"Fahrtdiagnose "+ride:"Verbindungsdiagnose")+"\n");
+         if(trouble.getBoolean((ride>0?"r"+ride:"s"+session),false))
+             out.write("Aufzeichnung mit Lücken: Mindestens ein Schreibvorgang ist fehlgeschlagen.\n");
+         if(ride>0) {
+diff --git a/app/src/main/java/de/philipp/amplerlocal/G1Login.java b/app/src/main/java/de/philipp/amplerlocal/G1Login.java
+new file mode 100644
+index 0000000000000000000000000000000000000000..84f6ae7d9aee3db91b12d9f620442834bf5ddd01
+--- /dev/null
++++ b/app/src/main/java/de/philipp/amplerlocal/G1Login.java
+@@ -0,0 +1,26 @@
++package de.philipp.amplerlocal;
++
++/** One connection attempt. Both the Android write and the bike's reply must succeed. */
++final class G1Login {
++    enum State { SUBSCRIBING, SENT, WAITING, ACCEPTED, DENIED }
++    final long expires;
++    private State state = State.SUBSCRIBING;
++    private Boolean earlyReply;
++
++    G1Login(long expires) { this.expires = expires; }
++    State state() { return state; }
++    boolean valid(long now) { return now < expires; }
++    boolean authorized(long now) { return state == State.ACCEPTED && valid(now); }
++    void sent() { if (state == State.SUBSCRIBING) state = State.SENT; }
++    void deny() { state = State.DENIED; }
++    void written(boolean success) {
++        if (!success) { deny(); return; }
++        if (state != State.SENT) return;
++        state = State.WAITING;
++        if (earlyReply != null) reply(earlyReply);
++    }
++    void reply(boolean accepted) {
++        if (state == State.SENT && earlyReply == null) earlyReply = accepted;
++        if (state == State.WAITING) state = accepted ? State.ACCEPTED : State.DENIED;
++    }
++}
+diff --git a/app/src/main/java/de/philipp/amplerlocal/G1Reading.java b/app/src/main/java/de/philipp/amplerlocal/G1Reading.java
+new file mode 100644
+index 0000000000000000000000000000000000000000..dac313a64b03585498882cd4cc040b6aa4444e11
+--- /dev/null
++++ b/app/src/main/java/de/philipp/amplerlocal/G1Reading.java
+@@ -0,0 +1,71 @@
++package de.philipp.amplerlocal;
++
++import java.nio.ByteBuffer;
++import java.nio.ByteOrder;
++import java.util.UUID;
++
++/** Readable characteristics used by the 340d G1 profile in Ampler Bikes 3.1.7. */
++enum G1Reading {
++    BATTERY("1528", "Akku", "155a"),
++    ODOMETER("1529", "Kilometerstand", "1566"),
++    LIGHT("1538", "Licht", "1555"),
++    ASSIST("1536", "Unterstützungsstufe", "1556"),
++    FIRMWARE("1543", "Firmware", null);
++
++    static final UUID SERVICE = uuid("1523");
++    final UUID id;
++    final String label;
++    final String metricId;
++
++    G1Reading(String number, String label, String metricId) {
++        this.id = uuid(number);
++        this.label = label;
++        this.metricId = metricId;
++    }
++
++    private static UUID uuid(String number) {
++        return UUID.fromString("340d" + number + "-a89e-4d4e-9078-06d21096ea36");
++    }
++
++    double metric(byte[] frame) {
++        switch (this) {
++            case BATTERY:
++                // The explicit G1 battery read checks the complete 16-byte frame.
++                requireLength(frame, 16);
++                return bounded(unsigned32(frame, 0), 100);
++            case ODOMETER:
++                requireLength(frame, 12);
++                // The app's common odometer metric is in metres.
++                return unsigned32(frame, 8) * 0.1;
++            case LIGHT:
++            case ASSIST:
++                requireLength(frame, 1);
++                return bounded(frame[0] & 255, this == LIGHT ? 1 : 2);
++            default:
++                throw new IllegalStateException("Firmware ist kein Messwert");
++        }
++    }
++
++    static String firmware(byte[] frame) {
++        requireLength(frame, 6);
++        return "nRF " + version(frame, 2) + " · STM " + version(frame, 5);
++    }
++
++    private static String version(byte[] frame, int end) {
++        return (frame[end] & 255) + "." + (frame[end - 1] & 255) + "." + (frame[end - 2] & 255);
++    }
++
++    private static long unsigned32(byte[] frame, int offset) {
++        return ByteBuffer.wrap(frame).order(ByteOrder.LITTLE_ENDIAN).getInt(offset) & 0xffffffffL;
++    }
++
++    private static long bounded(long value, int max) {
++        if (value > max) throw new IllegalArgumentException("Wert außerhalb des Bereichs: " + value);
++        return value;
++    }
++
++    private static void requireLength(byte[] frame, int min) {
++        if (frame == null || frame.length < min)
++            throw new IllegalArgumentException("Antwort zu kurz (mindestens " + min + " Byte)");
++    }
++}
+diff --git a/app/src/main/java/de/philipp/amplerlocal/G1Share.java b/app/src/main/java/de/philipp/amplerlocal/G1Share.java
+new file mode 100644
+index 0000000000000000000000000000000000000000..1d402126f213808ff6970969e59e19782bdaac30
+--- /dev/null
++++ b/app/src/main/java/de/philipp/amplerlocal/G1Share.java
+@@ -0,0 +1,114 @@
++package de.philipp.amplerlocal;
++
++import android.util.JsonReader;
++import android.util.JsonToken;
++import java.io.IOException;
++import java.io.StringReader;
++import java.net.URI;
++import java.net.URLDecoder;
++import java.nio.charset.StandardCharsets;
++import java.util.Base64;
++import java.util.HashSet;
++import java.util.Locale;
++import java.util.UUID;
++
++/** A G1 grant issued by the owner's Share Bike function. */
++final class G1Share {
++    static final UUID AUTH = UUID.fromString("340d1525-a89e-4d4e-9078-06d21096ea36");
++    private static final long SHARE_PERIOD = java.util.concurrent.TimeUnit.DAYS.toMillis(30);
++    private static final char[] HEX = "0123456789abcdef".toCharArray();
++    final String bikeId;
++    final long expires;
++    final byte[] auth;
++
++    G1Share(String bikeId, long expires, byte[] auth) {
++        this.bikeId = bikeId;
++        this.expires = expires;
++        this.auth = auth.clone();
++    }
++
++    static final class Invalid extends Exception {
++        Invalid(String message) { super(message); }
++    }
++
++    static G1Share parse(String text, long now) throws Invalid {
++        if (text == null || text.length() > 4096) throw malformed();
++        try {
++            URI uri = new URI(text);
++            String query = uri.getRawQuery();
++            if (!"ampler".equals(uri.getScheme()) || !"share".equals(uri.getRawAuthority())
++                    || !uri.getRawPath().isEmpty() || uri.getRawFragment() != null || query == null
++                    || !query.startsWith("data=") || query.contains("&"))
++                throw new Invalid("Dieser QR-Code enthält keine Ampler-Freigabe.");
++            String encoded = URLDecoder.decode(query.substring(5).replace("+", "%2B"), "UTF-8");
++            String json = new String(decodeBase64(encoded), StandardCharsets.UTF_8);
++            String id = null, generation = null, key = null;
++            long version = -1, expires = -1;
++            try (JsonReader in = new JsonReader(new StringReader(json))) {
++                HashSet<String> fields = new HashSet<>();
++                in.beginObject();
++                while (in.hasNext()) {
++                    String name = in.nextName();
++                    if (!fields.add(name)) throw malformed();
++                    switch (name) {
++                        case "v": version = integer(in); break;
++                        case "exp": expires = integer(in); break;
++                        case "gen": generation = string(in); break;
++                        case "bikeId": id = string(in); break;
++                        case "auth": key = string(in); break;
++                        default: in.skipValue();
++                    }
++                }
++                in.endObject();
++                if (in.peek() != JsonToken.END_DOCUMENT) throw malformed();
++            }
++            if (version < 0 || generation == null || id == null || key == null || expires <= 0) throw malformed();
++            if (version != 1) throw new Invalid("Diese Version der QR-Freigabe wird noch nicht unterstützt.");
++            if (!"G1".equals(generation)) throw new Invalid("Dieser Import unterstützt Freigaben für G1-Fahrräder.");
++            if (!id.matches("[0-9a-fA-F]{16}")) throw malformed();
++            byte[] auth = decodeBase64(key);
++            if (auth.length != 8) throw malformed();
++            if (expires <= now) throw new Invalid("Diese Freigabe ist abgelaufen. Erzeuge einen neuen QR-Code in der Ampler-App.");
++            if (expires - now > SHARE_PERIOD) throw new Invalid("Die Freigabe überschreitet die vorgesehene Laufzeit von 30 Tagen. Prüfe die Gerätezeit.");
++            return new G1Share(id.toLowerCase(Locale.ROOT), expires, auth);
++        } catch (IOException | java.net.URISyntaxException | IllegalArgumentException | IllegalStateException e) {
++            throw malformed();
++        }
++    }
++
++    private static byte[] decodeBase64(String value) {
++        try { return Base64.getDecoder().decode(value); }
++        catch (IllegalArgumentException ignored) { return Base64.getUrlDecoder().decode(value); }
++    }
++
++    private static String string(JsonReader in) throws IOException, Invalid {
++        if (in.peek() != JsonToken.STRING) throw malformed();
++        return in.nextString();
++    }
++
++    private static long integer(JsonReader in) throws IOException, Invalid {
++        if (in.peek() != JsonToken.NUMBER) throw malformed();
++        return Long.parseLong(in.nextString());
++    }
++
++    private static Invalid malformed() { return new Invalid("Die Ampler-Freigabe ist unvollständig oder beschädigt."); }
++
++    static String advertisedId(byte[] ampler, byte[] alternate) {
++        // The Ampler advertisement uses the first eight bytes of company 0x0a00.
++        // The alternate company 0x020f encodes its complete identifier.
++        byte[] data = ampler != null ? ampler : alternate;
++        if (data == null || data.length < 8 || (ampler == null && data.length != 8)) return null;
++        char[] id = new char[16];
++        for (int i = 0; i < 8; i++) {
++            id[i * 2] = HEX[(data[i] & 255) >>> 4];
++            id[i * 2 + 1] = HEX[data[i] & 15];
++        }
++        return new String(id);
++    }
++
++    static boolean accepted(byte[] frame) {
++        if (frame == null || frame.length > 64) return false;
++        String reply = new String(frame, StandardCharsets.US_ASCII).trim();
++        return "owner ok".equals(reply) || "ok".equals(reply) || "AUTHORIZED".equals(reply);
++    }
++}
+diff --git a/app/src/main/java/de/philipp/amplerlocal/G1ShareStore.java b/app/src/main/java/de/philipp/amplerlocal/G1ShareStore.java
+new file mode 100644
+index 0000000000000000000000000000000000000000..3005ceba80999caf5e795e0002827cbf3651bbef
+--- /dev/null
++++ b/app/src/main/java/de/philipp/amplerlocal/G1ShareStore.java
+@@ -0,0 +1,85 @@
++package de.philipp.amplerlocal;
++
++import android.content.Context;
++import android.content.SharedPreferences;
++import android.security.keystore.KeyGenParameterSpec;
++import android.security.keystore.KeyProperties;
++import java.io.IOException;
++import java.nio.ByteBuffer;
++import java.nio.charset.StandardCharsets;
++import java.security.GeneralSecurityException;
++import java.security.KeyStore;
++import java.util.Base64;
++import java.util.Map;
++import java.util.TreeMap;
++import javax.crypto.Cipher;
++import javax.crypto.KeyGenerator;
++import javax.crypto.SecretKey;
++import javax.crypto.spec.GCMParameterSpec;
++
++final class G1ShareStore {
++    private static final String ALIAS = "ampler-local.g1.share.v1";
++    private final SharedPreferences prefs;
++
++    G1ShareStore(Context context) { prefs = context.getSharedPreferences("g1_shares", Context.MODE_PRIVATE); }
++
++    private SecretKey key(boolean create) throws GeneralSecurityException, IOException {
++        KeyStore store = KeyStore.getInstance("AndroidKeyStore");
++        store.load(null);
++        SecretKey current = (SecretKey) store.getKey(ALIAS, null);
++        if (current != null) return current;
++        if (!create) throw new GeneralSecurityException("Schlüssel nicht verfügbar");
++        KeyGenerator gen = KeyGenerator.getInstance(KeyProperties.KEY_ALGORITHM_AES, "AndroidKeyStore");
++        gen.init(new KeyGenParameterSpec.Builder(ALIAS, KeyProperties.PURPOSE_ENCRYPT | KeyProperties.PURPOSE_DECRYPT)
++                .setBlockModes(KeyProperties.BLOCK_MODE_GCM).setEncryptionPaddings(KeyProperties.ENCRYPTION_PADDING_NONE).build());
++        return gen.generateKey();
++    }
++
++    private byte[] context(String id, long expiry) {
++        return (id + "/" + expiry).getBytes(StandardCharsets.US_ASCII);
++    }
++
++    synchronized void put(G1Share share) throws GeneralSecurityException, IOException {
++        if (share.expires <= System.currentTimeMillis()) throw new IOException("Freigabe abgelaufen");
++        Cipher cipher = Cipher.getInstance("AES/GCM/NoPadding");
++        cipher.init(Cipher.ENCRYPT_MODE, key(true));
++        cipher.updateAAD(context(share.bikeId, share.expires));
++        byte[] encrypted = cipher.doFinal(share.auth);
++        byte[] iv = cipher.getIV();
++        if (iv.length != 12) throw new GeneralSecurityException("Ungültiger Initialisierungsvektor");
++        byte[] packed = ByteBuffer.allocate(iv.length + encrypted.length).put(iv).put(encrypted).array();
++        if (!prefs.edit().putString("key." + share.bikeId, Base64.getEncoder().encodeToString(packed))
++                .putLong("exp." + share.bikeId, share.expires).commit()) throw new IOException("Speichern fehlgeschlagen");
++    }
++
++    synchronized G1Share get(String id, long now) throws GeneralSecurityException, IOException {
++        if (id == null) return null;
++        long expires = prefs.getLong("exp." + id, 0);
++        if (expires == 0) return null;
++        if (expires <= now) { remove(id); return null; }
++        String entry = prefs.getString("key." + id, null);
++        if (entry == null) return null;
++        byte[] packed = Base64.getDecoder().decode(entry);
++        if (packed.length != 36) throw new GeneralSecurityException("Ungültiger Eintrag");
++        Cipher cipher = Cipher.getInstance("AES/GCM/NoPadding");
++        cipher.init(Cipher.DECRYPT_MODE, key(false), new GCMParameterSpec(128, packed, 0, 12));
++        cipher.updateAAD(context(id, expires));
++        return new G1Share(id, expires, cipher.doFinal(packed, 12, packed.length - 12));
++    }
++
++    synchronized Map<String,Long> active(long now) {
++        Map<String,Long> active = new TreeMap<>();
++        for (Map.Entry<String,?> entry : prefs.getAll().entrySet()) {
++            if (!entry.getKey().startsWith("exp.") || !(entry.getValue() instanceof Long)) continue;
++            String id = entry.getKey().substring(4);
++            long expires = (Long) entry.getValue();
++            if (expires > now) active.put(id, expires);
++            else remove(id);
++        }
++        return active;
++    }
++
++    synchronized void remove(String id) {
++        prefs.edit().remove("key." + id).remove("exp." + id).apply();
++    }
++}
+diff --git a/app/src/main/java/de/philipp/amplerlocal/MainActivity.java b/app/src/main/java/de/philipp/amplerlocal/MainActivity.java
+index 93dd26fa843f07cbf9eb5994cc913eebc518c7de..8bde6cc255eee574c2b014de42f662ae4d767d62 100644
+--- a/app/src/main/java/de/philipp/amplerlocal/MainActivity.java
++++ b/app/src/main/java/de/philipp/amplerlocal/MainActivity.java
+@@ -54,7 +54,10 @@ public final class MainActivity extends Activity  {
+     private final LinearLayout[] pages=new LinearLayout[4];
+     private final Button[] tabs=new Button[4];
+     private ScrollView scroll;
+-    private TextView range;
++    private TextView range, shareStatus;
++    private Button importShare, removeShare;
++    private long nextShareExpiry=Long.MAX_VALUE;
++    private static final int PICK_SHARE=40;
+     private Button assistZero, demoButton, forget;
+     private int tab;
+     boolean demoMode() { return demo; }
+@@ -81,6 +84,7 @@ public final class MainActivity extends Activity  {
+                 long seconds=(SystemClock.elapsedRealtime()-lastReading)/1000;
+                 age.setText(seconds<2 ? "Gerade aktualisiert" : "Letzter Messwert vor " + seconds + " s");
+             }
++            if (System.currentTimeMillis()>=nextShareExpiry) showShares();
+             if(tab==0 && logPanel.getVisibility()==View.VISIBLE) showLog();
+             handler.postDelayed(this,1000);
+         }
+@@ -227,6 +231,12 @@ public final class MainActivity extends Activity  {
+         LinearLayout connect=card();
+         lastButton=button("Gespeichertes Fahrrad verbinden",false); add(connect,lastButton,0);
+         scanButton=button("Fahrrad suchen",true); add(connect,scanButton,10);
++        importShare=button("QR-Freigabe importieren",false); add(connect,importShare,8);
++        importShare.setOnClickListener(v -> pickShare());
++        shareStatus=text("",13,MUTED,false); shareStatus.setAccessibilityLiveRegion(View.ACCESSIBILITY_LIVE_REGION_POLITE);
++        add(connect,shareStatus,6);
++        removeShare=button("Freigabe entfernen",false); add(connect,removeShare,6);
++        removeShare.setOnClickListener(v -> chooseShareToRemove());
+         allDevices=new CheckBox(this); allDevices.setText("Auch andere BLE-Geräte anzeigen"); allDevices.setTextSize(12); allDevices.setTextColor(MUTED); add(connect,allDevices,10);
+         deviceHint=text("Zum Verbinden ist keine Kopplung in den Android-Einstellungen nötig.",12,MUTED,false); add(connect,deviceHint,4);
+         deviceList=column(); add(connect,deviceList,0);
+@@ -253,12 +263,55 @@ public final class MainActivity extends Activity  {
+         weighted(footer,demoButton,8); weighted(footer,forget,0); add(page,footer,18);
+         demoButton.setOnClickListener(v -> showDemo());
+         forget.setOnClickListener(v -> new AlertDialog.Builder(this).setTitle("Gespeichertes Rad entfernen?")
+-            .setMessage("Die App vergisst nur die lokal gespeicherte Bluetooth-Adresse. Am Fahrrad wird nichts geändert.")
++            .setMessage("Die App entfernt die gespeicherte Verbindung und die zugeordnete QR-Freigabe von diesem Handy.")
+             .setNegativeButton("Abbrechen",null).setPositiveButton("Entfernen",(d,w) -> {
+-                demo=false; client.stopScan(); client.disconnect(true); client.forget(); updateLastButton();
++                demo=false; client.stopScan(); client.disconnect(true); client.forget(); app.shareNotice=""; showShares(); updateLastButton();
+             }).show());
+-        add(page,text("Ampler Local 0.2.1 · Offline",11,MUTED,false),18);
++        add(page,text("Ampler Local 0.2.5 · Offline",11,MUTED,false),18);
+     }
++    private void pickShare() {
++        Intent picker=new Intent(Intent.ACTION_OPEN_DOCUMENT).addCategory(Intent.CATEGORY_OPENABLE).setType("image/*");
++        try { startActivityForResult(picker,PICK_SHARE); }
++        catch (android.content.ActivityNotFoundException e) { message("Auf diesem Handy ist keine Bildauswahl verfügbar."); }
++    }
++
++    private String shareLabel(String id,long expires) {
++        java.text.DateFormat format=java.text.DateFormat.getDateTimeInstance(java.text.DateFormat.MEDIUM,java.text.DateFormat.SHORT,Locale.GERMANY);
++        return "G1 · …"+id.substring(id.length()-6)+" · gültig bis "+format.format(new Date(expires));
++    }
++
++    void showShares() {
++        long now=System.currentTimeMillis();
++        java.util.Map<String,Long> grants=client.shares.active(now);
++        if (nextShareExpiry<=now && grants.isEmpty() && !app.importingShare)
++            app.shareNotice="QR-Freigabe abgelaufen. Bitte eine neue Freigabe importieren.";
++        StringBuilder status=new StringBuilder(app.shareNotice);
++        nextShareExpiry=Long.MAX_VALUE;
++        for (java.util.Map.Entry<String,Long> entry:grants.entrySet()) {
++            if (status.length()>0) status.append('\n');
++            status.append(shareLabel(entry.getKey(),entry.getValue()));
++            nextShareExpiry=Math.min(nextShareExpiry,entry.getValue());
++        }
++        shareStatus.setText(status.toString());
++        shareStatus.setVisibility(status.length()>0 ? View.VISIBLE : View.GONE);
++        importShare.setEnabled(!app.importingShare);
++        removeShare.setVisibility(grants.isEmpty() ? View.GONE : View.VISIBLE);
++        removeShare.setEnabled(!app.importingShare);
++    }
++
++    private void chooseShareToRemove() {
++        java.util.Map<String,Long> grants=client.shares.active(System.currentTimeMillis());
++        String[] ids=grants.keySet().toArray(new String[0]);
++        if (ids.length==0) { showShares(); return; }
++        String[] labels=new String[ids.length];
++        for (int i=0;i<ids.length;i++) labels[i]=ids[i]+" · "+java.text.DateFormat.getDateInstance(java.text.DateFormat.MEDIUM,Locale.GERMANY).format(new Date(grants.get(ids[i])));
++        new AlertDialog.Builder(this).setTitle("Freigabe auf diesem Handy entfernen")
++            .setItems(labels,(dialog,index) -> {
++                client.shares.remove(ids[index]); client.shareChanged(ids[index]);
++                app.shareNotice="Freigabe von diesem Handy entfernt."; showShares();
++            }).setNegativeButton("Abbrechen",null).show();
++    }
++
+     private boolean permissionsGranted() {
+         if (Build.VERSION.SDK_INT>=31)
+             return checkSelfPermission(Manifest.permission.BLUETOOTH_SCAN)==PackageManager.PERMISSION_GRANTED &&
+@@ -319,30 +372,35 @@ public final class MainActivity extends Activity  {
+     }
+     public void onState(String title,String detail,boolean ready) {
+         demo=false; stateTitle.setText(title); stateDetail.setText(detail);
+-        if (!ready) clearReadings();
+-        if (!ready) maintenanceStatus.setText("Für die Wartung zuerst das Fahrrad verbinden.");
++        boolean g1=client!=null && client.modernConnected();
++        if (!ready && !g1) clearReadings();
++        if (g1) maintenanceStatus.setText("G1 · Die Werkstattfunktionen sind für dieses Profil nicht verfügbar.");
++        else if (!ready) maintenanceStatus.setText("Für die Wartung zuerst das Fahrrad verbinden.");
+         else if (!client.maintenanceBusy() && !client.canCalibrate() && !client.canRestart())
+             maintenanceStatus.setText("Controller-Version wird geprüft …");
+         updateControls(ready); updateLastButton();
+         if(rides!=null) rides.sync();
+-        if(ready) deviceList.removeAllViews();
++        if(ready || g1) deviceList.removeAllViews();
+         if (ready) getWindow().addFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON);
+         else getWindow().clearFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON);
+     }
+     private void updateControls(boolean enabled) {
+         boolean recording=app!=null && app.recording();
+-        scanButton.setEnabled(!recording); lastButton.setEnabled(!recording); disconnectButton.setEnabled(!recording && enabled);
++        scanButton.setEnabled(!recording); lastButton.setEnabled(!recording); disconnectButton.setEnabled(!recording && (enabled || client.modernConnected()));
+         demoButton.setEnabled(!recording); forget.setEnabled(!recording); allDevices.setEnabled(!recording);
+         boolean busy=client!=null && client.maintenanceBusy();
+-        boolean operable=enabled && !demo && !busy;
+-        for (Button b:new Button[]{lightOn,lightOff,assistOne,assistTwo,refreshButton}) b.setEnabled(operable);
++        boolean operable=(enabled || client.g1CanSwitch()) && !demo && !busy;
++        for (Button b:new Button[]{lightOn,lightOff,assistOne,assistTwo}) b.setEnabled(operable);
++        boolean g1=client!=null && client.modernConnected();
++        refreshButton.setEnabled(operable || (g1 && !demo));
+         lightOn.setAlpha(operable ? 1f : 0.55f); lightOff.setAlpha(operable ? 1f : 0.55f);
+         assistOne.setAlpha(operable ? 1f : 0.55f); assistTwo.setAlpha(operable ? 1f : 0.55f);
+         assistZero.setEnabled(operable && client.zeroSupported());
+         calibrateButton.setEnabled(!demo && client!=null && client.canCalibrate());
+         restartButton.setEnabled(!demo && client!=null && client.canRestart());
+         calibrationDoneButton.setVisibility(!demo && enabled && client!=null && client.waitingForCalibrationLed() ? View.VISIBLE : View.GONE);
+-        if (!enabled) controlState.setText(demo ? "Demo: Die Steuerung ist deaktiviert." : "Verbinde dein Fahrrad, um Licht und Stufe zu steuern.");
++        if (g1 && !demo) controlsText();
++        else if (!enabled) controlState.setText(demo ? "Demo: Die Steuerung ist deaktiviert." : "Verbinde dein Fahrrad, um Licht und Stufe zu steuern.");
+         else if (busy) controlState.setText("Bluetooth-Vorgang läuft …");
+         else controlsText();
+     }
+@@ -360,13 +418,13 @@ public final class MainActivity extends Activity  {
+         deviceHint.setText(searching ? "Suche läuft · " + devices.size() + " Gerät(e) gefunden" :
+             devices.isEmpty() ? "Keine Geräte angezeigt. Optional auch andere BLE-Geräte einblenden." : "Wähle dein Fahrrad:");
+         deviceList.removeAllViews();
+-        if(client.isReady()) return;
++        if(client.isReady() || client.modernConnected()) return;
+         for (BleClient.FoundDevice found:devices) {
+             Button b=button(found.name + "\n" + found.device.getAddress() + " · " + found.rssi + " dBm",false);
+             b.setEnabled(!app.recording()); b.setGravity(Gravity.START|Gravity.CENTER_VERTICAL); b.setTextSize(12);
+             b.setOnClickListener(v -> {
+                 if(app.recording()) return;
+-                demo=false; firmwareDetails=""; firmware.setText(""); client.connect(found.device,found.name);
++                demo=false; firmwareDetails=""; firmware.setText(""); client.connect(found);
+             }); add(deviceList,b,10);
+         }
+     }
+@@ -410,7 +468,7 @@ public final class MainActivity extends Activity  {
+         getWindow().clearFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON);
+     }
+     private void info() {
+-        new AlertDialog.Builder(this).setTitle("Ampler Local 0.2.1")
++        new AlertDialog.Builder(this).setTitle("Ampler Local 0.2.5")
+             .setMessage("Unabhängige Offline-App für ältere Ampler-Räder. Profile, Werkstattbefunde und Fahrten bleiben auf diesem Handy. Während einer gestarteten Fahrt bleibt Bluetooth auch bei gesperrtem Display verbunden. GPS ist optional. Ohne laufende Fahrt endet die Verbindung beim Verlassen der App.")
+             .setPositiveButton("Schließen",null).show();
+     }
+@@ -424,6 +482,10 @@ public final class MainActivity extends Activity  {
+     }
+     @Override protected void onActivityResult(int request,int result,Intent data) {
+         super.onActivityResult(request,result,data);
++        if (request==PICK_SHARE) {
++            if (result==RESULT_OK && data!=null && data.getData()!=null) app.importShare(data.getData());
++            return;
++        }
+         if (request==11 && result==RESULT_OK) begin(pendingLast);
+         if (request==34) { rides.exportResult(result,data); return; }
+         if(request==12 && result==RESULT_OK && data!=null && data.getData()!=null)
+@@ -468,7 +530,7 @@ public final class MainActivity extends Activity  {
+     }
+     @Override protected void onNewIntent(Intent i) { super.onNewIntent(i); setIntent(i); showTab(i.getIntExtra("tab",tab)); }
+     @Override protected void onStart() {
+-        super.onStart(); app.attach(this);
++        super.onStart(); app.attach(this); showShares();
+         if(tab==2) rides.history(); if(tab==3) { app.reminders(); workshop.book(); }
+         handler.removeCallbacks(ageTick); handler.post(ageTick);
+     }
+diff --git a/app/src/main/java/de/philipp/amplerlocal/ShareImage.java b/app/src/main/java/de/philipp/amplerlocal/ShareImage.java
+new file mode 100644
+index 0000000000000000000000000000000000000000..b83744d6931f0fd3b92c20ea6a52fc52b1dd912e
+--- /dev/null
++++ b/app/src/main/java/de/philipp/amplerlocal/ShareImage.java
+@@ -0,0 +1,49 @@
++package de.philipp.amplerlocal;
++
++import android.content.ContentResolver;
++import android.graphics.Bitmap;
++import android.graphics.BitmapFactory;
++import android.net.Uri;
++import com.google.zxing.BinaryBitmap;
++import com.google.zxing.DecodeHintType;
++import com.google.zxing.ReaderException;
++import com.google.zxing.RGBLuminanceSource;
++import com.google.zxing.common.HybridBinarizer;
++import com.google.zxing.qrcode.QRCodeReader;
++import java.io.IOException;
++import java.io.InputStream;
++import java.util.Collections;
++
++final class ShareImage {
++    static G1Share read(ContentResolver resolver, Uri uri) throws IOException, G1Share.Invalid {
++        if (uri == null || !ContentResolver.SCHEME_CONTENT.equals(uri.getScheme()))
++            throw new IOException("Bild nicht verfügbar");
++        BitmapFactory.Options options = new BitmapFactory.Options();
++        options.inJustDecodeBounds = true;
++        try (InputStream input = resolver.openInputStream(uri)) { BitmapFactory.decodeStream(input, null, options); }
++        if (options.outWidth < 1 || options.outHeight < 1) throw new IOException("Kein lesbares Bild");
++        options.inSampleSize = 1;
++        while ((long) Math.max(options.outWidth, options.outHeight) / options.inSampleSize > 2400
++                || (long)options.outWidth * options.outHeight / ((long)options.inSampleSize * options.inSampleSize) > 3000000)
++            options.inSampleSize *= 2;
++        options.inJustDecodeBounds = false;
++        options.inPreferredConfig = Bitmap.Config.ARGB_8888;
++        Bitmap image;
++        try (InputStream input = resolver.openInputStream(uri)) { image = BitmapFactory.decodeStream(input, null, options); }
++        if (image == null) throw new IOException("Bild konnte nicht gelesen werden");
++        int width = image.getWidth(), height = image.getHeight();
++        int[] pixels;
++        try {
++            if ((long)width * height > 3200000) throw new IOException("Bild zu groß");
++            pixels = new int[width * height];
++            image.getPixels(pixels, 0, width, 0, 0, width, height);
++        } finally { image.recycle(); }
++        BinaryBitmap qr = new BinaryBitmap(new HybridBinarizer(new RGBLuminanceSource(width, height, pixels)));
++        try {
++            String text = new QRCodeReader().decode(qr, Collections.singletonMap(DecodeHintType.TRY_HARDER, Boolean.TRUE)).getText();
++            return G1Share.parse(text, System.currentTimeMillis());
++        } catch (ReaderException e) {
++            throw new G1Share.Invalid("Keinen lesbaren QR-Code gefunden. Wähle den vollständigen Freigabe-Screenshot.");
++        }
++    }
++}
+diff --git a/tests/ProtocolTest.java b/tests/ProtocolTest.java
+index 8731e42379ef8dbc5e8d3ba2afbf724e2d567192..fe7a3836d27544e1c784bfbb034b4593b6e822e7 100644
+--- a/tests/ProtocolTest.java
++++ b/tests/ProtocolTest.java
+@@ -26,7 +26,33 @@ public final class ProtocolTest {
+         public SerialQueue.Cancel later(Runnable r,long ms) {Task t=new Task(r);tasks.add(t);return t;}
+         void fireLast() {Task t=tasks.get(tasks.size()-1);if(!t.canceled)t.task.run();}
+     }
++    private static void g1Readings() {
++        String suffix="-a89e-4d4e-9078-06d21096ea36";
++        check(G1Reading.SERVICE.toString().equals("340d1523"+suffix),"G1 service");
++        check(G1Reading.BATTERY.id.toString().equals("340d1528"+suffix),"G1 battery characteristic");
++        check(G1Reading.LIGHT.id.toString().equals("340d1538"+suffix),"G1 light characteristic");
++        check(G1Reading.ASSIST.id.toString().equals("340d1536"+suffix),"G1 assist characteristic");
++        byte[] battery=new byte[16]; battery[0]=42; battery[4]=(byte)0xff;
++        near(G1Reading.BATTERY.metric(battery),42,"G1 percent in first four bytes");
++        battery[1]=1;
++        rejects(() -> G1Reading.BATTERY.metric(battery),"G1 percent over 100");
++        rejects(() -> G1Reading.BATTERY.metric(new byte[4]),"truncated G1 direct read");
++        byte[] motor={1,2,3,4,5,6,7,8,0x10,0x27,0,0};
++        near(G1Reading.ODOMETER.metric(motor),1000,"G1 10000 units equal 1000 metres");
++        Arrays.fill(motor,8,12,(byte)0xff);
++        near(G1Reading.ODOMETER.metric(motor),429496729.5,"G1 unsigned distance");
++        rejects(() -> G1Reading.ODOMETER.metric(new byte[11]),"truncated G1 odometer");
++        near(G1Reading.LIGHT.metric(new byte[]{1}),1,"G1 light on");
++        near(G1Reading.ASSIST.metric(new byte[]{0}),0,"G1 no assist");
++        near(G1Reading.ASSIST.metric(new byte[]{2}),2,"G1 boost");
++        rejects(() -> G1Reading.LIGHT.metric(new byte[]{2}),"invalid G1 light");
++        rejects(() -> G1Reading.ASSIST.metric(new byte[]{3}),"invalid G1 mode");
++        rejects(() -> G1Reading.ASSIST.metric(null),"missing G1 mode");
++        check(G1Reading.firmware(new byte[]{3,2,1,6,5,4}).equals("nRF 1.2.3 · STM 4.5.6"),"G1 version byte order");
++        rejects(() -> G1Reading.firmware(new byte[5]),"truncated G1 firmware");
++    }
+     public static void main(String[] args) {
++        g1Readings();
+         check(Protocol.hex(Protocol.securityResponse(new byte[]{1,2,3,4})).equals("F2D3B6194E40CE12D2F021D1E3046E61EBE95A26"),"independent SHA-1 reference vector");
+         byte[] challenge={1,2,3,4}; byte[] copy=challenge.clone(); Protocol.securityResponse(challenge);
+         check(Arrays.equals(challenge,copy),"challenge stays unmodified");
+diff --git a/tests/android/ShareChecks.java b/tests/android/ShareChecks.java
+new file mode 100644
+index 0000000000000000000000000000000000000000..81c43cc85b46c08a5d2082910402cf8924e649db
+--- /dev/null
++++ b/tests/android/ShareChecks.java
+@@ -0,0 +1,140 @@
++package de.philipp.amplerlocal;
++
++import android.app.Activity;
++import android.app.Instrumentation;
++import android.content.Intent;
++import android.content.IntentFilter;
++import android.content.SharedPreferences;
++import android.graphics.Bitmap;
++import android.os.Bundle;
++import android.os.SystemClock;
++import android.view.View;
++import android.view.ViewGroup;
++import android.widget.TextView;
++import com.google.zxing.BarcodeFormat;
++import com.google.zxing.common.BitMatrix;
++import com.google.zxing.qrcode.QRCodeWriter;
++import java.io.OutputStream;
++import java.net.URLEncoder;
++import java.nio.charset.StandardCharsets;
++import java.util.Arrays;
++import java.util.Base64;
++import java.util.concurrent.atomic.AtomicReference;
++
++/** Isolated emulator only. All credentials and bicycle identifiers here are synthetic. */
++public final class ShareChecks extends Instrumentation {
++    private static final String ID="0102030405060708";
++    private static final String KEY="AQMDBwIDBAU=";
++    private int checks;
++    private MainActivity activity;
++    private BikeApp app;
++
++    @Override public void onCreate(Bundle args) { super.onCreate(args); start(); }
++    private void check(boolean ok,String label) { if (!ok) throw new AssertionError(label); checks++; }
++    private String link(String json) throws Exception {
++        String data=Base64.getUrlEncoder().encodeToString(json.getBytes(StandardCharsets.UTF_8));
++        return "ampler://share?data="+URLEncoder.encode(data,"UTF-8");
++    }
++    private String json(long exp) {
++        return "{\"bikeId\":\""+ID+"\",\"auth\":\""+KEY+"\",\"gen\":\"G1\",\"exp\":"+exp+",\"v\":1}";
++    }
++    private void rejects(String uri,long now,String label) throws Exception {
++        try { G1Share.parse(uri,now); throw new AssertionError(label); }
++        catch (G1Share.Invalid expected) { check(!expected.getMessage().contains(KEY),label); }
++    }
++    private void makeImage(String content) throws Exception {
++        Bitmap screenshot=Bitmap.createBitmap(600,1100,Bitmap.Config.ARGB_8888);
++        screenshot.eraseColor(0xff222222);
++        if (content!=null) {
++            BitMatrix qr=new QRCodeWriter().encode(content,BarcodeFormat.QR_CODE,340,340);
++            int[] pixels=new int[340*340];
++            for (int y=0;y<340;y++) for(int x=0;x<340;x++) pixels[y*340+x]=qr.get(x,y)?0xff000000:0xffffffff;
++            screenshot.setPixels(pixels,0,340,130,620,340,340);
++        }
++        try(OutputStream out=getTargetContext().getContentResolver().openOutputStream(TestDocument.QR,"wt")) {
++            if (!screenshot.compress(Bitmap.CompressFormat.PNG,100,out)) throw new AssertionError("test image");
++        } finally { screenshot.recycle(); }
++    }
++    private View find(View v,String label) {
++        if (v instanceof TextView && label.contentEquals(((TextView)v).getText())) return v;
++        if (v instanceof ViewGroup) for(int i=0;i<((ViewGroup)v).getChildCount();i++) {
++            View hit=find(((ViewGroup)v).getChildAt(i),label); if (hit!=null) return hit;
++        }
++        return null;
++    }
++    private void tapImport(int result) throws Exception {
++        IntentFilter filter=new IntentFilter(Intent.ACTION_OPEN_DOCUMENT);
++        filter.addCategory(Intent.CATEGORY_OPENABLE); filter.addDataType("image/*");
++        ActivityMonitor monitor=addMonitor(filter,new ActivityResult(result,new Intent().setData(TestDocument.QR)),true);
++        AtomicReference<Throwable> failed=new AtomicReference<>();
++        runOnMainSync(() -> {
++            try {
++                View button=find(activity.getWindow().getDecorView(),"QR-Freigabe importieren");
++                check(button!=null && button.isEnabled() && button.isShown(),"normal import entry");
++                button.performClick();
++            } catch(Throwable e) { failed.set(e); }
++        });
++        if (failed.get()!=null) throw new AssertionError(failed.get());
++        waitForIdleSync();
++        check(monitor.getHits()==1,"Android image picker"); removeMonitor(monitor);
++        long until=SystemClock.elapsedRealtime()+15000;
++        boolean[] busy={true};
++        do {
++            runOnMainSync(() -> busy[0]=app.importingShare);
++            if (busy[0]) SystemClock.sleep(60);
++        } while (busy[0] && SystemClock.elapsedRealtime()<until);
++        check(!busy[0],"import completed");
++    }
++    @Override public void onStart() {
++        Bundle result=new Bundle();
++        try {
++            activity=(MainActivity)startActivitySync(new Intent(getTargetContext(),MainActivity.class).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK));
++            app=(BikeApp)activity.getApplication();
++            long now=System.currentTimeMillis(), expiry=now+3600000;
++            String json=json(expiry), good=link(json);
++            G1Share grant=G1Share.parse(good,now);
++            check(grant.bikeId.equals(ID) && grant.expires==expiry && Arrays.equals(grant.auth,Base64.getDecoder().decode(KEY)),"real share schema");
++            rejects(link(json(expiry)),expiry,"exact expiry");
++            rejects(link(json(now+java.util.concurrent.TimeUnit.DAYS.toMillis(31))),now,"outside sharing window");
++            rejects(link(json.replace("\"G1\"","\"G2\"")),now,"unsupported generation");
++            rejects(link(json.replace("\"v\":1","\"v\":2")),now,"unsupported version");
++            rejects(link(json.replace(KEY,"AQ==")),now,"bad key length");
++            rejects(link(json.replace(ID,"wrong")),now,"bad bike ID");
++            rejects(link(json.replace("\"v\":1","\"v\":1,\"v\":1")),now,"duplicate field");
++            rejects(good+"&data=other",now,"ambiguous link");
++            rejects(good.replace("ampler://share","https://example.invalid"),now,"other QR");
++            byte[] advertised={1,2,3,4,5,6,7,8,9};
++            check(ID.equals(G1Share.advertisedId(advertised,null)) && ID.equals(G1Share.advertisedId(null,Arrays.copyOf(advertised,8))),"advertised identity");
++            check(G1Share.advertisedId(null,advertised)==null && G1Share.advertisedId(new byte[5],null)==null,"ambiguous advertisement");
++            G1Login login=new G1Login(expiry);
++            login.reply(true); login.sent(); login.written(true);
++            check(!login.authorized(now),"no confirmation from earlier notifications or write callback");
++            login.reply(true); check(login.authorized(now) && !login.authorized(expiry),"confirmed within validity");
++            login=new G1Login(expiry); login.sent(); login.reply(true);
++            check(!login.authorized(now),"early response waits for write");
++            login.written(false); check(!login.authorized(now),"failed write");
++            login=new G1Login(expiry); login.sent(); login.reply(true); login.written(true); check(login.authorized(now),"early positive reply");
++            check(G1Share.accepted("owner ok".getBytes()) && !G1Share.accepted("UNAUTHORIZED".getBytes()) && !G1Share.accepted(null),"exact bike reply");
++            app.ble.shares.remove(ID);
++            makeImage(good); tapImport(Activity.RESULT_OK);
++            G1ShareStore reopened=new G1ShareStore(app);
++            G1Share stored=reopened.get(ID,now);
++            check(stored!=null && stored.expires==expiry && Arrays.equals(stored.auth,grant.auth),"screenshot to persisted grant");
++            check(reopened.get("0000000000000000",now)==null,"isolation by bike");
++            SharedPreferences prefs=app.getSharedPreferences("g1_shares",0);
++            check(!prefs.getAll().toString().contains(KEY) && !prefs.getAll().toString().contains("ampler://"),"encrypted storage");
++            check(!app.journal.preview().contains(KEY) && !app.ble.g1Authorized(),"no credential in diagnostics or grant from import alone");
++            tapImport(Activity.RESULT_CANCELED); check(reopened.get(ID,now)!=null,"picker cancellation retains grant");
++            makeImage(link(json(now-1))); tapImport(Activity.RESULT_OK);
++            check(app.shareNotice.contains("abgelaufen") && reopened.get(ID,now).expires==expiry,"expired import retains valid grant");
++            makeImage(null); tapImport(Activity.RESULT_OK);
++            check(app.shareNotice.contains("QR-Code") && reopened.get(ID,now)!=null,"missing QR retains grant");
++            check(reopened.get(ID,expiry)==null && !reopened.active(expiry).containsKey(ID),"expired grant discarded");
++            result.putString("result",checks+" QR checks passed");
++            finish(Activity.RESULT_OK,result);
++        } catch(Throwable e) {
++            result.putString("failure",e.getClass().getSimpleName()+" "+e.getMessage());
++            android.util.Log.e("AmplerQrTest","test failed",e); finish(Activity.RESULT_CANCELED,result);
++        }
++    }
++}
+diff --git a/tests/android/TestDocument.java b/tests/android/TestDocument.java
+index 5b3fd3d4891d54de7fa64eaf83447e2e06d6d631..57bccf1d30a4fe3aae4ff69e10db98632d8d7c95 100644
+--- a/tests/android/TestDocument.java
++++ b/tests/android/TestDocument.java
+@@ -10,16 +10,17 @@ import java.io.*;
+ /** Private test data only. Allows the same-signed instrumented app to open one test URI. */
+ public final class TestDocument extends ContentProvider {
+     public static final Uri URI=Uri.parse("content://de.philipp.amplerlocal.tests.document/route.gpx");
++    public static final Uri QR=Uri.parse("content://de.philipp.amplerlocal.tests.document/share.png");
+     @Override public boolean onCreate() { return true; }
+     private File document(Uri uri) {
+-        if(!URI.equals(uri) || getContext().getPackageManager().checkSignatures(Binder.getCallingUid(),android.os.Process.myUid())!=PackageManager.SIGNATURE_MATCH)
++        if((!URI.equals(uri) && !QR.equals(uri)) || getContext().getPackageManager().checkSignatures(Binder.getCallingUid(),android.os.Process.myUid())!=PackageManager.SIGNATURE_MATCH)
+             throw new SecurityException("Kein Testdokument");
+-        return new File(getContext().getCacheDir(),"test-route.gpx");
++        return new File(getContext().getCacheDir(),QR.equals(uri) ? "test-share.png" : "test-route.gpx");
+     }
+     @Override public ParcelFileDescriptor openFile(Uri uri,String mode) throws FileNotFoundException {
+         return ParcelFileDescriptor.open(document(uri),ParcelFileDescriptor.parseMode(mode));
+     }
+-    @Override public String getType(Uri uri) { document(uri); return "application/gpx+xml"; }
++    @Override public String getType(Uri uri) { document(uri); return QR.equals(uri) ? "image/png" : "application/gpx+xml"; }
+     @Override public int delete(Uri uri,String where,String[] args) { return document(uri).delete()?1:0; }
+     @Override public Uri insert(Uri uri,ContentValues v) { throw new UnsupportedOperationException(); }
+     @Override public int update(Uri uri,ContentValues v,String w,String[] a) { throw new UnsupportedOperationException(); }
+diff --git a/tools/build.py b/tools/build.py
+index 3525a6bc09e72d45fe32f7ab7c9a7a20d187f099..4b3d091a22d4be574075d92ba7b47737acabfb24 100644
+--- a/tools/build.py
++++ b/tools/build.py
+@@ -11,7 +11,10 @@ import zipfile
+ 
+ ROOT = Path(__file__).resolve().parents[1]
+ CACHE = Path(os.environ.get("AMPLER_TOOLCHAIN_ROOT", ROOT / ".toolchain"))
++ZXING = CACHE / "zxing-core-3.5.3.jar"
+ ARTIFACTS = [
++    (ZXING.name, "https://repo.maven.apache.org/maven2/com/google/zxing/core/3.5.3/core-3.5.3.jar",
++     "8d8064c1636fdaef7189dd9055c7d59950a8940a12f2293956446ec3c109fd82", None),
+     ("platform.zip", "https://dl.google.com/android/repository/platform-35_r02.zip",
+      "0988cacad01b38a18a47bac14a0695f246bc76c1b06c0eeb8eb0dc825ab0c8e0", "platform"),
+     ("build-tools.zip", "https://dl.google.com/android/repository/build-tools_r35_linux.zip",
+@@ -64,20 +67,20 @@ def main():
+     source = ROOT / "app/src/main/java/de/philipp/amplerlocal"
+     # Independent JVM checks before producing an APK.
+     run("java", "-jar", CACHE / "ecj.jar", "-1.8", "-proc:none", "-warn:none",
+-        "-d", build / "test-classes", source / "Protocol.java", source / "SerialQueue.java", source / "ReadRetry.java", source / "MaintenanceSession.java",
++        "-d", build / "test-classes", source / "Protocol.java", source / "G1Reading.java", source / "SerialQueue.java", source / "ReadRetry.java", source / "MaintenanceSession.java",
+         source / "BikeTransactions.java", source / "BikeSettings.java", source / "RideMath.java", source / "GpxWriter.java", source / "LoadDrop.java", ROOT / "tests/FieldTest.java",
+         ROOT / "tests/ProtocolTest.java")
+     run("java", "-cp", build / "test-classes", "de.philipp.amplerlocal.ProtocolTest")
+     run("java", "-cp", build / "test-classes", "de.philipp.amplerlocal.FieldTest")
+     run("java", "-jar", CACHE / "ecj.jar", "-1.8", "-proc:none", "-warn:none",
+         "-bootclasspath", str(android) + os.pathsep + str(tools / "core-lambda-stubs.jar"),
+-        "-d", build / "classes", *sorted(source.glob("*.java")))
++        "-classpath", ZXING, "-d", build / "classes", *sorted(source.glob("*.java")))
+     run(tools / "aapt2", "compile", "--dir", ROOT / "app/src/main/res", "-o", build / "resources.zip")
+     run(tools / "aapt2", "link", "-o", build / "resources.apk", "-I", android,
+         "--manifest", ROOT / "app/src/main/AndroidManifest.xml", "--min-sdk-version", "26",
+-        "--target-sdk-version", "35", build / "resources.zip")
++        "--target-sdk-version", "35", "-A", ROOT / "app/src/main/assets", build / "resources.zip")
+     run("java", "-cp", tools / "lib/d8.jar", "com.android.tools.r8.D8", "--release", "--min-api", "26",
+-        "--lib", android, "--output", build / "dex", *sorted((build / "classes").rglob("*.class")))
++        "--lib", android, "--output", build / "dex", ZXING, *sorted((build / "classes").rglob("*.class")))
+     with zipfile.ZipFile(build / "resources.apk") as old, zipfile.ZipFile(build / "unsigned.apk", "w") as new:
+         for info in old.infolist():
+             new.writestr(info, old.read(info.filename))
+@@ -90,7 +93,7 @@ def main():
+         run("keytool", "-genkeypair", "-noprompt", "-storetype", "PKCS12", "-keyalg", "RSA", "-keysize", "3072",
+             "-validity", "10000", "-alias", "ampler-local", "-keystore", key,
+             "-dname", "CN=Ampler Local Development", "-storepass", "ampler-local-development", "-keypass", "ampler-local-development")
+-    apk = build / "Ampler_Local_0.2.1.apk"
++    apk = build / "Ampler_Local_0.2.5.apk"
+     run(tools / "apksigner", "sign", "--ks", key, "--ks-key-alias", "ampler-local",
+         "--ks-pass", "pass:ampler-local-development", "--v4-signing-enabled", "false", "--out", apk, build / "aligned.apk")
+     run(tools / "apksigner", "verify", "--verbose", "--print-certs", apk)
+diff --git a/tools/build_device_tests.py b/tools/build_device_tests.py
+index 01b6ebc93aa333c713b330aad6d7c493e6602a6a..5849f2c70af07f64b939380e918df7272e48d7c3 100644
+--- a/tools/build_device_tests.py
++++ b/tools/build_device_tests.py
+@@ -3,7 +3,7 @@
+ from pathlib import Path
+ import os
+ import zipfile
+-from build import CACHE, ROOT, run, toolchain
++from build import CACHE, ROOT, ZXING, run, toolchain
+ 
+ tools, android = toolchain(True)
+ out = ROOT / "build/device-tests"
+@@ -17,12 +17,13 @@ manifest.write_text("""<manifest xmlns:android="http://schemas.android.com/apk/r
+ </application>
+ <instrumentation android:name="de.philipp.amplerlocal.DeviceFlows" android:targetPackage="de.philipp.amplerlocal"/>
+ <instrumentation android:name="de.philipp.amplerlocal.UpgradeChecks" android:targetPackage="de.philipp.amplerlocal"/>
++<instrumentation android:name="de.philipp.amplerlocal.ShareChecks" android:targetPackage="de.philipp.amplerlocal"/>
+ </manifest>""")
+ run("java", "-jar", CACHE/"ecj.jar","-1.8","-proc:none","-warn:none",
+     "-bootclasspath",str(android)+os.pathsep+str(tools/"core-lambda-stubs.jar"),
+-    "-classpath",ROOT/"build/classes","-d",out/"classes",*sorted((ROOT/"tests/android").glob("*.java")))
++    "-classpath",str(ROOT/"build/classes")+os.pathsep+str(ZXING),"-d",out/"classes",*sorted((ROOT/"tests/android").glob("*.java")))
+ run("java","-cp",tools/"lib/d8.jar","com.android.tools.r8.D8","--min-api","26","--lib",android,
+-    "--classpath",ROOT/"build/classes","--output",out/"dex",*sorted((out/"classes").rglob("*.class")))
++    "--classpath",ROOT/"build/classes","--classpath",ZXING,"--output",out/"dex",*sorted((out/"classes").rglob("*.class")))
+ run(tools/"aapt2","link","-o",out/"raw.apk","-I",android,"--manifest",manifest)
+ with zipfile.ZipFile(out/"raw.apk","a") as z:
+     z.write(out/"dex/classes.dex","classes.dex",compress_type=zipfile.ZIP_DEFLATED)

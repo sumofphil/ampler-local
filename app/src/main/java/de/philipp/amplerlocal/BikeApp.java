@@ -24,6 +24,10 @@ public final class BikeApp extends Application implements BleClient.Listener {
     private final LoadDrop loadDrop=new LoadDrop();
     private SharedPreferences history;
     MainActivity screen;
+    private final java.util.concurrent.ExecutorService shareImports=java.util.concurrent.Executors.newSingleThreadExecutor();
+    private final android.os.Handler main=new android.os.Handler(android.os.Looper.getMainLooper());
+    boolean importingShare;
+    String shareNotice="";
     RideService trip;
     boolean startingTrip;
     String tripMessage="";
@@ -45,6 +49,30 @@ public final class BikeApp extends Application implements BleClient.Listener {
             new NotificationChannel("wartung","Wartungserinnerungen",NotificationManager.IMPORTANCE_DEFAULT));
         ble=new BleClient(this,this);
     }
+    void importShare(android.net.Uri image) {
+        if (importingShare) return;
+        importingShare=true; shareNotice="QR-Code wird gelesen …";
+        if (screen!=null) screen.showShares();
+        shareImports.execute(() -> {
+            String message, bikeId=null;
+            try {
+                G1Share grant=ShareImage.read(getContentResolver(),image);
+                ble.shares.put(grant);
+                bikeId=grant.bikeId;
+                message="Freigabe gespeichert. Wähle dein Rad über „Fahrrad suchen“.";
+            } catch (G1Share.Invalid e) { message=e.getMessage(); }
+            catch (java.io.IOException | SecurityException e) { message="Bildzugriff oder Speichern fehlgeschlagen. Bitte erneut auswählen."; }
+            catch (java.security.GeneralSecurityException e) { message="Freigabe konnte nicht sicher gespeichert werden. Entsperre das Handy und versuche es erneut."; }
+            catch (RuntimeException e) { message="Der QR-Import konnte nicht abgeschlossen werden."; }
+            final String imported=bikeId, result=message;
+            main.post(() -> {
+                if (imported!=null) ble.shareChanged(imported);
+                importingShare=false; shareNotice=result;
+                if (screen!=null) screen.showShares();
+            });
+        });
+    }
+
     void attach(MainActivity activity) {
         screen=activity;
         activity.onState(title,detail,ble.isReady());
@@ -67,7 +95,7 @@ public final class BikeApp extends Application implements BleClient.Listener {
     @Override public void onState(String title,String detail,boolean ready) {
         if(!title.equals(this.title)) journal.note(Signal.LINK,title);
         this.title=title; this.detail=detail;
-        if (!ready) { resetLive(); if (trip!=null) trip.linkLost(); }
+        if (!ready && !ble.modernConnected()) { resetLive(); if (trip!=null) trip.linkLost(); }
         else if (!deviceKey.equals(bike())) { deviceKey=bike(); refreshRange(); }
         if ("Verbinden".equals(title)) { firmware=""; if (screen!=null) screen.showFirmware(""); }
         if (screen!=null) screen.onState(title,detail,ready);

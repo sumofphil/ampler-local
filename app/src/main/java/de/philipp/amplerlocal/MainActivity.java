@@ -54,7 +54,10 @@ public final class MainActivity extends Activity  {
     private final LinearLayout[] pages=new LinearLayout[4];
     private final Button[] tabs=new Button[4];
     private ScrollView scroll;
-    private TextView range;
+    private TextView range, shareStatus;
+    private Button importShare, removeShare;
+    private long nextShareExpiry=Long.MAX_VALUE;
+    private static final int PICK_SHARE=40;
     private Button assistZero, demoButton, forget;
     private int tab;
     boolean demoMode() { return demo; }
@@ -81,6 +84,7 @@ public final class MainActivity extends Activity  {
                 long seconds=(SystemClock.elapsedRealtime()-lastReading)/1000;
                 age.setText(seconds<2 ? "Gerade aktualisiert" : "Letzter Messwert vor " + seconds + " s");
             }
+            if (System.currentTimeMillis()>=nextShareExpiry) showShares();
             if(tab==0 && logPanel.getVisibility()==View.VISIBLE) showLog();
             handler.postDelayed(this,1000);
         }
@@ -227,6 +231,12 @@ public final class MainActivity extends Activity  {
         LinearLayout connect=card();
         lastButton=button("Gespeichertes Fahrrad verbinden",false); add(connect,lastButton,0);
         scanButton=button("Fahrrad suchen",true); add(connect,scanButton,10);
+        importShare=button("QR-Freigabe importieren",false); add(connect,importShare,8);
+        importShare.setOnClickListener(v -> pickShare());
+        shareStatus=text("",13,MUTED,false); shareStatus.setAccessibilityLiveRegion(View.ACCESSIBILITY_LIVE_REGION_POLITE);
+        add(connect,shareStatus,6);
+        removeShare=button("Freigabe entfernen",false); add(connect,removeShare,6);
+        removeShare.setOnClickListener(v -> chooseShareToRemove());
         allDevices=new CheckBox(this); allDevices.setText("Auch andere BLE-Geräte anzeigen"); allDevices.setTextSize(12); allDevices.setTextColor(MUTED); add(connect,allDevices,10);
         deviceHint=text("Zum Verbinden ist keine Kopplung in den Android-Einstellungen nötig.",12,MUTED,false); add(connect,deviceHint,4);
         deviceList=column(); add(connect,deviceList,0);
@@ -253,12 +263,55 @@ public final class MainActivity extends Activity  {
         weighted(footer,demoButton,8); weighted(footer,forget,0); add(page,footer,18);
         demoButton.setOnClickListener(v -> showDemo());
         forget.setOnClickListener(v -> new AlertDialog.Builder(this).setTitle("Gespeichertes Rad entfernen?")
-            .setMessage("Die App vergisst nur die lokal gespeicherte Bluetooth-Adresse. Am Fahrrad wird nichts geändert.")
+            .setMessage("Die App entfernt die gespeicherte Verbindung und die zugeordnete QR-Freigabe von diesem Handy.")
             .setNegativeButton("Abbrechen",null).setPositiveButton("Entfernen",(d,w) -> {
-                demo=false; client.stopScan(); client.disconnect(true); client.forget(); updateLastButton();
+                demo=false; client.stopScan(); client.disconnect(true); client.forget(); app.shareNotice=""; showShares(); updateLastButton();
             }).show());
-        add(page,text("Ampler Local 0.2.1 · Offline",11,MUTED,false),18);
+        add(page,text("Ampler Local 0.2.5 · Offline",11,MUTED,false),18);
     }
+    private void pickShare() {
+        Intent picker=new Intent(Intent.ACTION_OPEN_DOCUMENT).addCategory(Intent.CATEGORY_OPENABLE).setType("image/*");
+        try { startActivityForResult(picker,PICK_SHARE); }
+        catch (android.content.ActivityNotFoundException e) { message("Auf diesem Handy ist keine Bildauswahl verfügbar."); }
+    }
+
+    private String shareLabel(String id,long expires) {
+        java.text.DateFormat format=java.text.DateFormat.getDateTimeInstance(java.text.DateFormat.MEDIUM,java.text.DateFormat.SHORT,Locale.GERMANY);
+        return "G1 · …"+id.substring(id.length()-6)+" · gültig bis "+format.format(new Date(expires));
+    }
+
+    void showShares() {
+        long now=System.currentTimeMillis();
+        java.util.Map<String,Long> grants=client.shares.active(now);
+        if (nextShareExpiry<=now && grants.isEmpty() && !app.importingShare)
+            app.shareNotice="QR-Freigabe abgelaufen. Bitte eine neue Freigabe importieren.";
+        StringBuilder status=new StringBuilder(app.shareNotice);
+        nextShareExpiry=Long.MAX_VALUE;
+        for (java.util.Map.Entry<String,Long> entry:grants.entrySet()) {
+            if (status.length()>0) status.append('\n');
+            status.append(shareLabel(entry.getKey(),entry.getValue()));
+            nextShareExpiry=Math.min(nextShareExpiry,entry.getValue());
+        }
+        shareStatus.setText(status.toString());
+        shareStatus.setVisibility(status.length()>0 ? View.VISIBLE : View.GONE);
+        importShare.setEnabled(!app.importingShare);
+        removeShare.setVisibility(grants.isEmpty() ? View.GONE : View.VISIBLE);
+        removeShare.setEnabled(!app.importingShare);
+    }
+
+    private void chooseShareToRemove() {
+        java.util.Map<String,Long> grants=client.shares.active(System.currentTimeMillis());
+        String[] ids=grants.keySet().toArray(new String[0]);
+        if (ids.length==0) { showShares(); return; }
+        String[] labels=new String[ids.length];
+        for (int i=0;i<ids.length;i++) labels[i]=ids[i]+" · "+java.text.DateFormat.getDateInstance(java.text.DateFormat.MEDIUM,Locale.GERMANY).format(new Date(grants.get(ids[i])));
+        new AlertDialog.Builder(this).setTitle("Freigabe auf diesem Handy entfernen")
+            .setItems(labels,(dialog,index) -> {
+                client.shares.remove(ids[index]); client.shareChanged(ids[index]);
+                app.shareNotice="Freigabe von diesem Handy entfernt."; showShares();
+            }).setNegativeButton("Abbrechen",null).show();
+    }
+
     private boolean permissionsGranted() {
         if (Build.VERSION.SDK_INT>=31)
             return checkSelfPermission(Manifest.permission.BLUETOOTH_SCAN)==PackageManager.PERMISSION_GRANTED &&
@@ -319,30 +372,35 @@ public final class MainActivity extends Activity  {
     }
     public void onState(String title,String detail,boolean ready) {
         demo=false; stateTitle.setText(title); stateDetail.setText(detail);
-        if (!ready) clearReadings();
-        if (!ready) maintenanceStatus.setText("Für die Wartung zuerst das Fahrrad verbinden.");
+        boolean g1=client!=null && client.modernConnected();
+        if (!ready && !g1) clearReadings();
+        if (g1) maintenanceStatus.setText("G1 · Die Werkstattfunktionen sind für dieses Profil nicht verfügbar.");
+        else if (!ready) maintenanceStatus.setText("Für die Wartung zuerst das Fahrrad verbinden.");
         else if (!client.maintenanceBusy() && !client.canCalibrate() && !client.canRestart())
             maintenanceStatus.setText("Controller-Version wird geprüft …");
         updateControls(ready); updateLastButton();
         if(rides!=null) rides.sync();
-        if(ready) deviceList.removeAllViews();
+        if(ready || g1) deviceList.removeAllViews();
         if (ready) getWindow().addFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON);
         else getWindow().clearFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON);
     }
     private void updateControls(boolean enabled) {
         boolean recording=app!=null && app.recording();
-        scanButton.setEnabled(!recording); lastButton.setEnabled(!recording); disconnectButton.setEnabled(!recording && enabled);
+        scanButton.setEnabled(!recording); lastButton.setEnabled(!recording); disconnectButton.setEnabled(!recording && (enabled || client.modernConnected()));
         demoButton.setEnabled(!recording); forget.setEnabled(!recording); allDevices.setEnabled(!recording);
         boolean busy=client!=null && client.maintenanceBusy();
-        boolean operable=enabled && !demo && !busy;
-        for (Button b:new Button[]{lightOn,lightOff,assistOne,assistTwo,refreshButton}) b.setEnabled(operable);
+        boolean operable=(enabled || client.g1CanSwitch()) && !demo && !busy;
+        for (Button b:new Button[]{lightOn,lightOff,assistOne,assistTwo}) b.setEnabled(operable);
+        boolean g1=client!=null && client.modernConnected();
+        refreshButton.setEnabled(operable || (g1 && !demo));
         lightOn.setAlpha(operable ? 1f : 0.55f); lightOff.setAlpha(operable ? 1f : 0.55f);
         assistOne.setAlpha(operable ? 1f : 0.55f); assistTwo.setAlpha(operable ? 1f : 0.55f);
         assistZero.setEnabled(operable && client.zeroSupported());
         calibrateButton.setEnabled(!demo && client!=null && client.canCalibrate());
         restartButton.setEnabled(!demo && client!=null && client.canRestart());
         calibrationDoneButton.setVisibility(!demo && enabled && client!=null && client.waitingForCalibrationLed() ? View.VISIBLE : View.GONE);
-        if (!enabled) controlState.setText(demo ? "Demo: Die Steuerung ist deaktiviert." : "Verbinde dein Fahrrad, um Licht und Stufe zu steuern.");
+        if (g1 && !demo) controlsText();
+        else if (!enabled) controlState.setText(demo ? "Demo: Die Steuerung ist deaktiviert." : "Verbinde dein Fahrrad, um Licht und Stufe zu steuern.");
         else if (busy) controlState.setText("Bluetooth-Vorgang läuft …");
         else controlsText();
     }
@@ -360,13 +418,13 @@ public final class MainActivity extends Activity  {
         deviceHint.setText(searching ? "Suche läuft · " + devices.size() + " Gerät(e) gefunden" :
             devices.isEmpty() ? "Keine Geräte angezeigt. Optional auch andere BLE-Geräte einblenden." : "Wähle dein Fahrrad:");
         deviceList.removeAllViews();
-        if(client.isReady()) return;
+        if(client.isReady() || client.modernConnected()) return;
         for (BleClient.FoundDevice found:devices) {
             Button b=button(found.name + "\n" + found.device.getAddress() + " · " + found.rssi + " dBm",false);
             b.setEnabled(!app.recording()); b.setGravity(Gravity.START|Gravity.CENTER_VERTICAL); b.setTextSize(12);
             b.setOnClickListener(v -> {
                 if(app.recording()) return;
-                demo=false; firmwareDetails=""; firmware.setText(""); client.connect(found.device,found.name);
+                demo=false; firmwareDetails=""; firmware.setText(""); client.connect(found);
             }); add(deviceList,b,10);
         }
     }
@@ -410,7 +468,7 @@ public final class MainActivity extends Activity  {
         getWindow().clearFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON);
     }
     private void info() {
-        new AlertDialog.Builder(this).setTitle("Ampler Local 0.2.1")
+        new AlertDialog.Builder(this).setTitle("Ampler Local 0.2.5")
             .setMessage("Unabhängige Offline-App für ältere Ampler-Räder. Profile, Werkstattbefunde und Fahrten bleiben auf diesem Handy. Während einer gestarteten Fahrt bleibt Bluetooth auch bei gesperrtem Display verbunden. GPS ist optional. Ohne laufende Fahrt endet die Verbindung beim Verlassen der App.")
             .setPositiveButton("Schließen",null).show();
     }
@@ -424,6 +482,10 @@ public final class MainActivity extends Activity  {
     }
     @Override protected void onActivityResult(int request,int result,Intent data) {
         super.onActivityResult(request,result,data);
+        if (request==PICK_SHARE) {
+            if (result==RESULT_OK && data!=null && data.getData()!=null) app.importShare(data.getData());
+            return;
+        }
         if (request==11 && result==RESULT_OK) begin(pendingLast);
         if (request==34) { rides.exportResult(result,data); return; }
         if(request==12 && result==RESULT_OK && data!=null && data.getData()!=null)
@@ -468,7 +530,7 @@ public final class MainActivity extends Activity  {
     }
     @Override protected void onNewIntent(Intent i) { super.onNewIntent(i); setIntent(i); showTab(i.getIntExtra("tab",tab)); }
     @Override protected void onStart() {
-        super.onStart(); app.attach(this);
+        super.onStart(); app.attach(this); showShares();
         if(tab==2) rides.history(); if(tab==3) { app.reminders(); workshop.book(); }
         handler.removeCallbacks(ageTick); handler.post(ageTick);
     }

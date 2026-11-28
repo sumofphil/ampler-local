@@ -189,7 +189,7 @@ final class DiagnosticJournal {
         return text.toString();
     }
     void writeReport(Writer out,long ride,long session,long through,String fallback) throws IOException {
-        out.write("Ampler Local 0.2.1 · "+(ride>0?"Fahrtdiagnose "+ride:"Verbindungsdiagnose")+"\n");
+        out.write("Ampler Local 0.2.5 · "+(ride>0?"Fahrtdiagnose "+ride:"Verbindungsdiagnose")+"\n");
         if(trouble.getBoolean((ride>0?"r"+ride:"s"+session),false))
             out.write("Aufzeichnung mit Lücken: Mindestens ein Schreibvorgang ist fehlgeschlagen.\n");
         if(ride>0) {

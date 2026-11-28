@@ -11,7 +11,10 @@ import zipfile
 
 ROOT = Path(__file__).resolve().parents[1]
 CACHE = Path(os.environ.get("AMPLER_TOOLCHAIN_ROOT", ROOT / ".toolchain"))
+ZXING = CACHE / "zxing-core-3.5.3.jar"
 ARTIFACTS = [
+    (ZXING.name, "https://repo.maven.apache.org/maven2/com/google/zxing/core/3.5.3/core-3.5.3.jar",
+     "8d8064c1636fdaef7189dd9055c7d59950a8940a12f2293956446ec3c109fd82", None),
     ("platform.zip", "https://dl.google.com/android/repository/platform-35_r02.zip",
      "0988cacad01b38a18a47bac14a0695f246bc76c1b06c0eeb8eb0dc825ab0c8e0", "platform"),
     ("build-tools.zip", "https://dl.google.com/android/repository/build-tools_r35_linux.zip",
@@ -64,20 +67,20 @@ def main():
     source = ROOT / "app/src/main/java/de/philipp/amplerlocal"
     # Independent JVM checks before producing an APK.
     run("java", "-jar", CACHE / "ecj.jar", "-1.8", "-proc:none", "-warn:none",
-        "-d", build / "test-classes", source / "Protocol.java", source / "SerialQueue.java", source / "ReadRetry.java", source / "MaintenanceSession.java",
+        "-d", build / "test-classes", source / "Protocol.java", source / "G1Reading.java", source / "SerialQueue.java", source / "ReadRetry.java", source / "MaintenanceSession.java",
         source / "BikeTransactions.java", source / "BikeSettings.java", source / "RideMath.java", source / "GpxWriter.java", source / "LoadDrop.java", ROOT / "tests/FieldTest.java",
         ROOT / "tests/ProtocolTest.java")
     run("java", "-cp", build / "test-classes", "de.philipp.amplerlocal.ProtocolTest")
     run("java", "-cp", build / "test-classes", "de.philipp.amplerlocal.FieldTest")
     run("java", "-jar", CACHE / "ecj.jar", "-1.8", "-proc:none", "-warn:none",
         "-bootclasspath", str(android) + os.pathsep + str(tools / "core-lambda-stubs.jar"),
-        "-d", build / "classes", *sorted(source.glob("*.java")))
+        "-classpath", ZXING, "-d", build / "classes", *sorted(source.glob("*.java")))
     run(tools / "aapt2", "compile", "--dir", ROOT / "app/src/main/res", "-o", build / "resources.zip")
     run(tools / "aapt2", "link", "-o", build / "resources.apk", "-I", android,
         "--manifest", ROOT / "app/src/main/AndroidManifest.xml", "--min-sdk-version", "26",
-        "--target-sdk-version", "35", build / "resources.zip")
+        "--target-sdk-version", "35", "-A", ROOT / "app/src/main/assets", build / "resources.zip")
     run("java", "-cp", tools / "lib/d8.jar", "com.android.tools.r8.D8", "--release", "--min-api", "26",
-        "--lib", android, "--output", build / "dex", *sorted((build / "classes").rglob("*.class")))
+        "--lib", android, "--output", build / "dex", ZXING, *sorted((build / "classes").rglob("*.class")))
     with zipfile.ZipFile(build / "resources.apk") as old, zipfile.ZipFile(build / "unsigned.apk", "w") as new:
         for info in old.infolist():
             new.writestr(info, old.read(info.filename))
@@ -90,7 +93,7 @@ def main():
         run("keytool", "-genkeypair", "-noprompt", "-storetype", "PKCS12", "-keyalg", "RSA", "-keysize", "3072",
             "-validity", "10000", "-alias", "ampler-local", "-keystore", key,
             "-dname", "CN=Ampler Local Development", "-storepass", "ampler-local-development", "-keypass", "ampler-local-development")
-    apk = build / "Ampler_Local_0.2.1.apk"
+    apk = build / "Ampler_Local_0.2.5.apk"
     run(tools / "apksigner", "sign", "--ks", key, "--ks-key-alias", "ampler-local",
         "--ks-pass", "pass:ampler-local-development", "--v4-signing-enabled", "false", "--out", apk, build / "aligned.apk")
     run(tools / "apksigner", "verify", "--verbose", "--print-certs", apk)

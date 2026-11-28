@@ -26,7 +26,33 @@ public final class ProtocolTest {
         public SerialQueue.Cancel later(Runnable r,long ms) {Task t=new Task(r);tasks.add(t);return t;}
         void fireLast() {Task t=tasks.get(tasks.size()-1);if(!t.canceled)t.task.run();}
     }
+    private static void g1Readings() {
+        String suffix="-a89e-4d4e-9078-06d21096ea36";
+        check(G1Reading.SERVICE.toString().equals("340d1523"+suffix),"G1 service");
+        check(G1Reading.BATTERY.id.toString().equals("340d1528"+suffix),"G1 battery characteristic");
+        check(G1Reading.LIGHT.id.toString().equals("340d1538"+suffix),"G1 light characteristic");
+        check(G1Reading.ASSIST.id.toString().equals("340d1536"+suffix),"G1 assist characteristic");
+        byte[] battery=new byte[16]; battery[0]=42; battery[4]=(byte)0xff;
+        near(G1Reading.BATTERY.metric(battery),42,"G1 percent in first four bytes");
+        battery[1]=1;
+        rejects(() -> G1Reading.BATTERY.metric(battery),"G1 percent over 100");
+        rejects(() -> G1Reading.BATTERY.metric(new byte[4]),"truncated G1 direct read");
+        byte[] motor={1,2,3,4,5,6,7,8,0x10,0x27,0,0};
+        near(G1Reading.ODOMETER.metric(motor),1000,"G1 10000 units equal 1000 metres");
+        Arrays.fill(motor,8,12,(byte)0xff);
+        near(G1Reading.ODOMETER.metric(motor),429496729.5,"G1 unsigned distance");
+        rejects(() -> G1Reading.ODOMETER.metric(new byte[11]),"truncated G1 odometer");
+        near(G1Reading.LIGHT.metric(new byte[]{1}),1,"G1 light on");
+        near(G1Reading.ASSIST.metric(new byte[]{0}),0,"G1 no assist");
+        near(G1Reading.ASSIST.metric(new byte[]{2}),2,"G1 boost");
+        rejects(() -> G1Reading.LIGHT.metric(new byte[]{2}),"invalid G1 light");
+        rejects(() -> G1Reading.ASSIST.metric(new byte[]{3}),"invalid G1 mode");
+        rejects(() -> G1Reading.ASSIST.metric(null),"missing G1 mode");
+        check(G1Reading.firmware(new byte[]{3,2,1,6,5,4}).equals("nRF 1.2.3 · STM 4.5.6"),"G1 version byte order");
+        rejects(() -> G1Reading.firmware(new byte[5]),"truncated G1 firmware");
+    }
     public static void main(String[] args) {
+        g1Readings();
         check(Protocol.hex(Protocol.securityResponse(new byte[]{1,2,3,4})).equals("F2D3B6194E40CE12D2F021D1E3046E61EBE95A26"),"independent SHA-1 reference vector");
         byte[] challenge={1,2,3,4}; byte[] copy=challenge.clone(); Protocol.securityResponse(challenge);
         check(Arrays.equals(challenge,copy),"challenge stays unmodified");

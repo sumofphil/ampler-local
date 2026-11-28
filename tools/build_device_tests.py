@@ -3,7 +3,7 @@
 from pathlib import Path
 import os
 import zipfile
-from build import CACHE, ROOT, run, toolchain
+from build import CACHE, ROOT, ZXING, run, toolchain
 
 tools, android = toolchain(True)
 out = ROOT / "build/device-tests"
@@ -17,12 +17,13 @@ manifest.write_text("""<manifest xmlns:android="http://schemas.android.com/apk/r
 </application>
 <instrumentation android:name="de.philipp.amplerlocal.DeviceFlows" android:targetPackage="de.philipp.amplerlocal"/>
 <instrumentation android:name="de.philipp.amplerlocal.UpgradeChecks" android:targetPackage="de.philipp.amplerlocal"/>
+<instrumentation android:name="de.philipp.amplerlocal.ShareChecks" android:targetPackage="de.philipp.amplerlocal"/>
 </manifest>""")
 run("java", "-jar", CACHE/"ecj.jar","-1.8","-proc:none","-warn:none",
     "-bootclasspath",str(android)+os.pathsep+str(tools/"core-lambda-stubs.jar"),
-    "-classpath",ROOT/"build/classes","-d",out/"classes",*sorted((ROOT/"tests/android").glob("*.java")))
+    "-classpath",str(ROOT/"build/classes")+os.pathsep+str(ZXING),"-d",out/"classes",*sorted((ROOT/"tests/android").glob("*.java")))
 run("java","-cp",tools/"lib/d8.jar","com.android.tools.r8.D8","--min-api","26","--lib",android,
-    "--classpath",ROOT/"build/classes","--output",out/"dex",*sorted((out/"classes").rglob("*.class")))
+    "--classpath",ROOT/"build/classes","--classpath",ZXING,"--output",out/"dex",*sorted((out/"classes").rglob("*.class")))
 run(tools/"aapt2","link","-o",out/"raw.apk","-I",android,"--manifest",manifest)
 with zipfile.ZipFile(out/"raw.apk","a") as z:
     z.write(out/"dex/classes.dex","classes.dex",compress_type=zipfile.ZIP_DEFLATED)
