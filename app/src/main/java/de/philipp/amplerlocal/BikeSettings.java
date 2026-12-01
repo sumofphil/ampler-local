@@ -61,15 +61,27 @@ final class BikeSettings {
     };
     private static final String[] HIGH_FAULTS = {"Überlast der Beleuchtung", "Fehler der Spannungsskalierung",
         "Fehler der Stromskalierung", "Prüfsummenfehler der Parameter"};
-    static List<String> faultLabels(byte[] mask) {
-        if (mask == null || mask.length != 8) throw new IllegalArgumentException("Ungültige Diagnosemaske");
-        List<String> result = new ArrayList<>();
-        // The manufacturer's display numbers the most significant bit of the first payload byte as zero.
-        for (int bit = 0; bit < 64; bit++) {
-            if ((mask[bit / 8] & (0x80 >>> (bit % 8))) == 0) continue;
-            String label = bit < 16 ? FAULTS[bit] : bit >= 28 && bit <= 31 ? HIGH_FAULTS[bit - 28] : "Unbekanntes Diagnosebit";
-            result.add(bit + " · " + label);
+    static final class FaultReport {
+        final List<String> known=new ArrayList<>(), unknown=new ArrayList<>();
+        FaultReport(byte[] mask) {
+            if (mask==null || mask.length!=8) throw new IllegalArgumentException("Ungültige Diagnosemaske");
+            // The manufacturer numbers the most significant bit of the first payload byte as zero.
+            for (int bit=0;bit<64;bit++) {
+                if ((mask[bit/8] & (0x80 >>> (bit%8)))==0) continue;
+                if (bit<16) known.add(bit+" · "+FAULTS[bit]);
+                else if (bit>=28 && bit<=31) known.add(bit+" · "+HIGH_FAULTS[bit-28]);
+                else unknown.add(String.valueOf(bit));
+            }
         }
-        return result;
+        static String counts(int known,int unknown) {
+            String faults=known==0?"Kein bekanntes Fehlerbit gesetzt":known==1?"1 bekanntes Fehlerbit gesetzt":known+" bekannte Fehlerbits gesetzt";
+            return faults+" · "+unknown+(unknown==1?" unbekanntes Bit":" unbekannte Bits");
+        }
+        String summary() { return counts(known.size(),unknown.size()); }
+        String details() {
+            List<String> lines=new ArrayList<>(known);
+            if (!unknown.isEmpty()) lines.add("Unbekannte Bitpositionen "+String.join(", ",unknown));
+            return String.join("\n",lines);
+        }
     }
 }

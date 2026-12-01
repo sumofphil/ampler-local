@@ -43,11 +43,12 @@ final class WorkshopPane {
     }
     void sync() {
         BleClient b=a.client; byte[] mask=b.faultMask();
-        String labels=mask==null?"":String.join("\n",BikeSettings.faultLabels(mask));
+        BikeSettings.FaultReport report=mask==null?null:new BikeSettings.FaultReport(mask);
+        String labels=report==null?"":report.details();
         faults.setText(b.faultMessage()+(labels.isEmpty()?"":"\n"+labels));
         boolean idle=!b.maintenanceBusy() && !a.demoMode();
         read.setEnabled(b.faultsAvailable() && idle);
-        clear.setEnabled(b.clearAvailable() && idle && !labels.isEmpty());
+        clear.setEnabled(b.clearAvailable() && idle && report!=null && !report.known.isEmpty());
         probe.setEnabled(b.probeAvailable() && idle);
         unknown.setText(b.probeMessage()+"\nBedeutung und Einheit sind unbekannt.");
         add.setEnabled(a.app.bike()!=null); notify.setVisibility(a.app.notificationsAllowed()?View.GONE:View.VISIBLE);
@@ -55,7 +56,7 @@ final class WorkshopPane {
     private void confirmClear() {
         byte[] mask=a.client.faultMask(); String bike=a.app.bike(); if(mask==null || bike==null) return;
         new AlertDialog.Builder(a).setTitle("Fehlermeldungen zurücksetzen?")
-            .setMessage(String.join("\n",BikeSettings.faultLabels(mask))+"\n\nDie App sichert den Befund im Wartungsbuch und liest die Fehlerbits anschließend erneut.")
+            .setMessage(new BikeSettings.FaultReport(mask).details()+"\n\nDie App sichert den Befund im Wartungsbuch und liest die Fehlerbits anschließend erneut.")
             .setNegativeButton("Abbrechen",null).setPositiveButton("Zurücksetzen",(d,w) -> a.client.clearFaults(bike,mask)).show();
     }
     void book() {

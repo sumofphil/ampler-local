@@ -79,7 +79,7 @@ public final class BleClient {
     private boolean ready;
     private int session;
     private boolean stopped = true;
-    private boolean stateWasReady;
+    private final ConnectionStatus connectionStatus=new ConnectionStatus();
     private BluetoothDevice targetDevice;
     private String targetName;
     private int recoveryAttempt;
@@ -126,7 +126,7 @@ public final class BleClient {
             if (maintenance.restartDispatched()) { finishRestart(false,error); return; }
             if (!recoverBootstrap(error)) fail(error + ". Bitte erneut verbinden.");
         },8000,120);
-        log("Ampler Local 0.2.5 · Android " + Build.VERSION.RELEASE + " (API " + Build.VERSION.SDK_INT + ")");
+        log("Ampler Local 0.2.6 · Android " + Build.VERSION.RELEASE + " (API " + Build.VERSION.SDK_INT + ")");
         log("Lokaler Betrieb · keine Internetberechtigung · kein Konto");
     }
     public boolean available() { return adapter != null; }
@@ -265,21 +265,23 @@ public final class BleClient {
         startConnection(device,name,id,0);
     }
     private void startConnection(BluetoothDevice device,String name,String id,int recovery) {
-        stopScan(); disconnect(false); stopped=false; stateWasReady=false;
+        stopScan(); disconnect(false); stopped=false;
         selectedBikeId=id; targetDevice=device; targetName=name; recoveryAttempt=recovery;
         initializing=false; firmwareProbeWorked=false;
         final int token=++session;
-        state("Verbinden",name + " · Bluetooth-Verbindung wird aufgebaut …");
-        log("Verbindung zum gewählten Fahrrad wird aufgebaut");
         try {
+            connectionStatus.begin(device.getAddress(),id);
+            String progress=recoveryProgress(android.os.SystemClock.elapsedRealtime());
+            state("Verbinden",name + " · Bluetooth-Verbindung wird aufgebaut …"+progress);
+            log("Verbindung zum gewählten Fahrrad wird aufgebaut"+progress);
             log("Kopplungsstatus " + device.getBondState() + " · Neuaufbau " + recovery);
             gatt=device.connectGatt(context,false,callbacks,BluetoothDevice.TRANSPORT_LE,
                 BluetoothDevice.PHY_LE_1M_MASK,handler);
-            if (gatt==null) { fail("Android konnte keine Bluetooth-Verbindung anlegen."); return; }
+            if (gatt==null) { connectionFailed("Android konnte keine Bluetooth-Verbindung anlegen.",false); return; }
             handler.postDelayed(() -> {
-                if (session==token && !ready && !modernConnected && !stopped) fail("Verbindungsaufbau dauert zu lange. Rad einschalten und erneut versuchen.");
+                if (session==token && !ready && !modernConnected && !stopped) connectionFailed("Zeitüberschreitung beim Verbindungsaufbau.",false);
             },60000);
-        } catch (RuntimeException e) { fail("Verbindung fehlgeschlagen: " + e.getMessage()); }
+        } catch (RuntimeException e) { connectionFailed("Verbindungsaufbau fehlgeschlagen · " + e.getMessage(),false); }
     }
     private void afterSession(long delay,Runnable work) {
         final int token=session;
@@ -315,6 +317,7 @@ public final class BleClient {
         }
         listener.onMaintenance("Für die Wartungsfunktionen zuerst das Fahrrad verbinden.");
         if (announce) {
+            connectionStatus.reset();
             scanSession=false;
             state("Nicht verbunden",hadConnection ? "Verbindung beendet. Dein Fahrrad bleibt gespeichert." : "Wähle dein Fahrrad aus.");
             log("Verbindung beendet");
@@ -322,8 +325,18 @@ public final class BleClient {
         }
     }
     private void fail(String message) {
+        fail("Verbindung unterbrochen",message);
+    }
+    private void fail(String title,String message) {
         log("FEHLER: " + message); disconnect(false); scanSession=false;
-        state("Verbindung unterbrochen",message); listener.onDiagnosticEnd();
+        state(title,message); listener.onDiagnosticEnd();
+    }
+    String recoveryProgress(long now) { return connectionStatus.progress(now); }
+    private void connectionFailed(String reason,boolean retryBootstrap) {
+        String title=connectionStatus.failed();
+        String detail=reason+recoveryProgress(android.os.SystemClock.elapsedRealtime());
+        if (retryBootstrap && recoverBootstrap(title+" · "+detail)) return;
+        fail(title,detail);
     }
     private boolean modernConnected;
     private final EnumSet<G1Reading> g1Retired=EnumSet.noneOf(G1Reading.class);
@@ -445,7 +458,7 @@ public final class BleClient {
         });
     }
     private void authenticated() {
-        ready=true; stateWasReady=true;
+        ready=true;
         String name=rememberBike();
         log("Lokale Anmeldung erfolgreich");
         state("Verbunden",name + " · Daten werden direkt vom Fahrrad gelesen.");
@@ -526,7 +539,7 @@ public final class BleClient {
                         log("G1 Firmware · "+version);
                         g1Retired.add(reading);
                     } else {
-                        listener.onMetric(reading.metricId,reading.metric(frame));
+                        publishMetric(reading.metricId,reading.metric(frame));
                     }
                     if (!g1Received) {
                         g1Received=true;
@@ -581,7 +594,7 @@ public final class BleClient {
                 if (got) {
                     try {
                         double actual=reading.metric(bytes);
-                        listener.onMetric(reading.metricId,actual);
+                        publishMetric(reading.metricId,actual);
                         g1Status(actual==value ? "Schaltzustand vom Fahrrad bestätigt." : "Das Fahrrad meldet einen anderen Schaltzustand.");
                         return;
                     } catch (IllegalArgumentException ignored) {}
@@ -655,8 +668,7 @@ public final class BleClient {
     private void acceptMask(boolean ok,byte[] mask,String error) {
         faults=ok ? mask.clone() : null;
         if (ok) {
-            int count=BikeSettings.faultLabels(mask).size();
-            faultMessage=count==0 ? "Keine Fehlerbits gesetzt." : count + " Fehlerbits gesetzt.";
+            faultMessage=new BikeSettings.FaultReport(mask).summary();
             if (!listener.onFaultMask(mask,false)) faultMessage+=" Lokales Speichern fehlgeschlagen.";
         } else { faultMessage="Diagnose unbestätigt: " + error; log(faultMessage); }
     }
@@ -668,7 +680,7 @@ public final class BleClient {
     }
     public void clearFaults(String bike,byte[] expected) {
         if (!clearAvailable() || !lastAddress().equals(bike) || expected==null || !Arrays.equals(faults,expected)
-            || BikeSettings.faultLabels(expected).isEmpty() || !beginExtra()) return;
+            || new BikeSettings.FaultReport(expected).known.isEmpty() || !beginExtra()) return;
         clearingFaults=true;
         BikeTransactions.clear(new BikeTransactions.Port() {
             public void read(SerialQueue.Result r) { fetchMask(r); }
@@ -803,10 +815,15 @@ public final class BleClient {
     private void metric(UUID uuid,byte[] bytes) {
         if (!ready) return;
         for (String id:Protocol.METRIC_IDS) if (uuid.equals(Protocol.uuid(id))) {
-            try { listener.onMetric(id,Protocol.metric(id,bytes)); }
+            try { publishMetric(id,Protocol.metric(id,bytes)); }
             catch (IllegalArgumentException e) { log("Messwert " + id + " verworfen: " + e.getMessage()); }
             return;
         }
+    }
+    private void publishMetric(String id,double value) {
+        if (Double.isFinite(value) && (!id.equals("155a") || RideMath.charge(value)))
+            connectionStatus.measured(android.os.SystemClock.elapsedRealtime());
+        listener.onMetric(id,value);
     }
     private String statusError(int status) { return status==0 ? "" : "GATT-Status " + status; }
     private final BluetoothGattCallback callbacks=new BluetoothGattCallback() {
@@ -818,11 +835,12 @@ public final class BleClient {
                     finishRestart(false,"GATT " + status); return;
                 }
                 if (status!=BluetoothGatt.GATT_SUCCESS) {
-                    if (status!=133 || !recoverBootstrap("Bluetooth-Status " + status))
-                        fail("Bluetooth-Fehler " + status + ". Andere Fahrrad-Apps schließen und erneut verbinden.");
+                    String reason=status==8 || status==147 ? "Bluetooth-Zeitüberschreitung" : "Bluetooth-Fehler";
+                    connectionFailed(reason+" (GATT "+status+")",status==133);
                     return;
                 }
                 if (newState==BluetoothProfile.STATE_CONNECTED) {
+                    connectionStatus.connected();
                     state("Dienste lesen","Bluetooth verbunden · kurze Initialisierungspause …");
                     log("Dienstabfrage nach 1000 ms Stabilisierungszeit");
                     afterSession(1000,() -> {
@@ -830,7 +848,7 @@ public final class BleClient {
                             fail("Bluetooth-Dienste konnten nicht abgefragt werden.");
                     });
                 } else if (newState==BluetoothProfile.STATE_DISCONNECTED) {
-                    fail(stateWasReady ? "Das Fahrrad hat die Verbindung beendet." : "Verbindung beim Aufbau beendet. Rad einschalten und erneut versuchen.");
+                    connectionFailed("Bluetooth-Verbindung beendet (GATT 0).",false);
                 }
             });
         }

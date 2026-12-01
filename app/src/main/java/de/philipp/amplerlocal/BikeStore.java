@@ -9,11 +9,11 @@ import java.util.ArrayList;
 import java.util.List;
 
 final class BikeStore extends SQLiteOpenHelper {
-    BikeStore(Context context) { super(context, "fahrtenbuch.db", null, 3); setWriteAheadLoggingEnabled(true); }
+    BikeStore(Context context) { super(context, "fahrtenbuch.db", null, 4); setWriteAheadLoggingEnabled(true); }
     @Override public void onConfigure(SQLiteDatabase db) { db.setForeignKeyConstraintsEnabled(true); }
     @Override public void onCreate(SQLiteDatabase db) {
         db.execSQL("CREATE TABLE presets(id INTEGER PRIMARY KEY,bike TEXT NOT NULL,module INTEGER NOT NULL,name TEXT NOT NULL,backup INTEGER NOT NULL,raw BLOB NOT NULL,UNIQUE(bike,module,backup,name))");
-        db.execSQL("CREATE TABLE rides(id INTEGER PRIMARY KEY,bike TEXT NOT NULL,started INTEGER NOT NULL,ended INTEGER NOT NULL,status TEXT NOT NULL,gps INTEGER NOT NULL,meters REAL DEFAULT 0,moving INTEGER DEFAULT 0,maximum REAL DEFAULT 0,wh REAL DEFAULT 0,energy_ms INTEGER DEFAULT 0,observed INTEGER DEFAULT 0,energy_meters REAL DEFAULT 0,first_soc REAL,last_soc REAL,gaps INTEGER DEFAULT 0,charging INTEGER DEFAULT 0)");
+        db.execSQL("CREATE TABLE rides(id INTEGER PRIMARY KEY,bike TEXT NOT NULL,started INTEGER NOT NULL,ended INTEGER NOT NULL,status TEXT NOT NULL,gps INTEGER NOT NULL,meters REAL DEFAULT 0,moving INTEGER DEFAULT 0,maximum REAL DEFAULT 0,wh REAL DEFAULT 0,energy_ms INTEGER DEFAULT 0,observed INTEGER DEFAULT 0,energy_meters REAL DEFAULT 0,first_soc REAL,last_soc REAL,gaps INTEGER DEFAULT 0,soc_change INTEGER NOT NULL DEFAULT 0)");
         db.execSQL("CREATE INDEX ride_bike ON rides(bike,id)");
         db.execSQL("CREATE TABLE samples(ride INTEGER NOT NULL REFERENCES rides(id),time INTEGER NOT NULL,segment INTEGER NOT NULL,meters REAL NOT NULL,speed REAL,watts REAL,volts REAL,amps REAL,assist INTEGER,soc REAL)");
         db.execSQL("CREATE INDEX sample_ride ON samples(ride,time)");
@@ -22,6 +22,7 @@ final class BikeStore extends SQLiteOpenHelper {
         db.execSQL("CREATE TABLE service(id INTEGER PRIMARY KEY,bike TEXT NOT NULL,time INTEGER NOT NULL,title TEXT NOT NULL,note TEXT NOT NULL,odo REAL,interval_km INTEGER DEFAULT 0,retired INTEGER DEFAULT 0,notified INTEGER DEFAULT 0)");
         db.execSQL("CREATE INDEX service_bike ON service(bike,id)");
         createDiagnostics(db);
+        createRideMarkerIndex(db);
     }
     private void createDiagnostics(SQLiteDatabase db) {
         db.execSQL("CREATE TABLE diagnostics(id INTEGER PRIMARY KEY,session INTEGER NOT NULL,ride INTEGER REFERENCES rides(id),wall INTEGER NOT NULL,elapsed INTEGER NOT NULL,signal TEXT NOT NULL,value REAL,note TEXT NOT NULL)");
@@ -29,12 +30,35 @@ final class BikeStore extends SQLiteOpenHelper {
         db.execSQL("CREATE INDEX diag_ride ON diagnostics(ride,id)");
     }
     @Override public void onUpgrade(SQLiteDatabase db,int from,int to) {
-        if(from<1 || to!=3) throw new IllegalStateException("Unbekannte Datenbankversion");
+        if(from<1 || to!=4) throw new IllegalStateException("Unbekannte Datenbankversion");
         if(from<2) {
             db.execSQL("ALTER TABLE rides ADD COLUMN energy_meters REAL DEFAULT 0");
             db.execSQL("UPDATE rides SET energy_meters=meters WHERE energy_ms=observed AND observed>0");
         }
         if(from<3) createDiagnostics(db);
+        db.execSQL("ALTER TABLE rides ADD COLUMN soc_change INTEGER NOT NULL DEFAULT 0");
+        db.execSQL("UPDATE rides SET soc_change=?, charging=0 WHERE charging<>0",new Object[]{RideMath.SOC_RISE});
+        classifyHistoricalRises(db);
+        createRideMarkerIndex(db);
+    }
+    private void createRideMarkerIndex(SQLiteDatabase db) {
+        db.execSQL("CREATE INDEX ride_markers ON diagnostics(ride,id) WHERE signal='RIDE'");
+    }
+    private void classifyHistoricalRises(SQLiteDatabase db) {
+        List<Long> afterGap=new ArrayList<>();
+        String sql="SELECT s.ride,s.segment,s.time,s.soc FROM samples s JOIN rides r ON r.id=s.ride "+
+            "WHERE r.soc_change=? AND r.gaps<>0 AND s.soc BETWEEN 0 AND 100 ORDER BY s.ride,s.rowid";
+        try(Cursor c=db.rawQuery(sql,new String[]{String.valueOf(RideMath.SOC_RISE)})) {
+            long ride=-1; int segment=-1; RideMath math=new RideMath();
+            while(c.moveToNext()) {
+                if(c.getLong(0)!=ride) { ride=c.getLong(0); segment=c.getInt(1); math=new RideMath(); }
+                if(math.socChange==RideMath.SOC_AFTER_GAP) continue;
+                if(segment!=c.getInt(1)) { segment=c.getInt(1); math.beginSocSection(); }
+                math.observeSoc(c.getDouble(3),c.getLong(2));
+                if(math.socChange==RideMath.SOC_AFTER_GAP) afterGap.add(ride);
+            }
+        }
+        for(long id:afterGap) db.execSQL("UPDATE rides SET soc_change=? WHERE id=?",new Object[]{RideMath.SOC_AFTER_GAP,id});
     }
     private static void number(ContentValues v,String key,double d) {
         if (Double.isFinite(d)) v.put(key,d); else v.putNull(key);
@@ -72,7 +96,7 @@ final class BikeStore extends SQLiteOpenHelper {
             v.put("ended",wall); v.put("meters",math.meters); v.put("moving",math.movingMs); v.put("maximum",math.maxSpeed);
             v.put("energy_meters",math.energyMeters); v.put("wh",math.wh); v.put("energy_ms",math.energyMs); v.put("observed",math.observedMs);
             number(v,"first_soc",math.firstSoc); number(v,"last_soc",math.lastSoc);
-            v.put("gaps",math.incomplete?1:0); v.put("charging",math.charged?1:0);
+            v.put("gaps",math.incomplete?1:0); v.put("soc_change",math.socChange);
             db.update("rides",v,"id=?",new String[]{String.valueOf(id)});
             if (s!=null && RideMath.valid(s.speed)) {
                 v.clear(); v.put("ride",id); v.put("time",wall); v.put("segment",math.segment); v.put("meters",math.meters);
@@ -97,22 +121,38 @@ final class BikeStore extends SQLiteOpenHelper {
     }
     static final class Ride {
         final long id,start,end,moving,energyMs,observed;
+        final int socChange;
         final String status; final double meters,max,wh,firstSoc,lastSoc,energyMeters; final boolean gaps,gps;
         Ride(Cursor c) {
             id=c.getLong(0); start=c.getLong(1); end=c.getLong(2); status=c.getString(3); meters=c.getDouble(4); moving=c.getLong(5);
             max=c.getDouble(6); wh=c.getDouble(7); energyMs=c.getLong(8); observed=c.getLong(9);
             firstSoc=decimal(c,10); lastSoc=decimal(c,11); gaps=c.getInt(12)!=0; gps=c.getInt(13)!=0; energyMeters=c.getDouble(14);
+            socChange=c.getInt(15);
         }
+    }
+    private static final String RIDE_SELECT="SELECT id,started,ended,status,meters,moving,maximum,wh,energy_ms,observed,first_soc,last_soc,gaps,gps,energy_meters,soc_change FROM rides";
+    Ride ride(long id) {
+        try(Cursor c=getReadableDatabase().rawQuery(RIDE_SELECT+" WHERE id=?",new String[]{Long.toString(id)})) {
+            return c.moveToFirst()?new Ride(c):null;
+        }
+    }
+    RideCoverage coverage(Ride r,long through) {
+        RideCoverage result=new RideCoverage(r.end-r.start,r.observed,r.energyMs,r.gaps);
+        try(Cursor c=getReadableDatabase().rawQuery("SELECT note,elapsed,value FROM diagnostics WHERE ride=? AND signal='RIDE' AND id<=? ORDER BY id",
+                new String[]{Long.toString(r.id),Long.toString(through)})) {
+            while(c.moveToNext()) result.event(c.getString(0),c.getLong(1),decimal(c,2));
+        }
+        return result;
     }
     List<Ride> rides(String bike) {
         List<Ride> result=new ArrayList<>();
-        try (Cursor c=getReadableDatabase().rawQuery("SELECT id,started,ended,status,meters,moving,maximum,wh,energy_ms,observed,first_soc,last_soc,gaps,gps,energy_meters FROM rides WHERE bike=? ORDER BY id DESC",new String[]{bike})) {
+        try (Cursor c=getReadableDatabase().rawQuery(RIDE_SELECT+" WHERE bike=? ORDER BY id DESC",new String[]{bike})) {
             while(c.moveToNext()) result.add(new Ride(c));
         }
         return result;
     }
     double kmPerPercent(String bike) {
-        try (Cursor c=getReadableDatabase().rawQuery("SELECT SUM(meters),SUM(first_soc-last_soc) FROM rides WHERE bike=? AND status='beendet' AND meters>=1000 AND first_soc-last_soc>=3 AND gaps=0 AND charging=0",new String[]{bike})) {
+        try (Cursor c=getReadableDatabase().rawQuery("SELECT SUM(meters),SUM(first_soc-last_soc) FROM rides WHERE bike=? AND status='beendet' AND meters>=1000 AND first_soc-last_soc>=3 AND gaps=0 AND soc_change=0",new String[]{bike})) {
             c.moveToFirst(); return RideMath.rangeKm(1,decimal(c,0),decimal(c,1));
         }
     }

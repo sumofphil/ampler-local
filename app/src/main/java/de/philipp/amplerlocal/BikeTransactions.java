@@ -33,8 +33,11 @@ final class BikeTransactions {
     static void clear(Port port,byte[] expected,Done done) {
         port.read((ok,mask,error) -> {
             if (!ok || mask==null || mask.length!=8) { done.finish(null,"Abgebrochen: Befund nicht lesbar."); return; }
-            if (!Arrays.equals(expected,mask) || BikeSettings.faultLabels(mask).isEmpty()) {
+            if (!Arrays.equals(expected,mask)) {
                 done.finish(mask,"Befund geändert. Zurücksetzen abgebrochen."); return;
+            }
+            if (new BikeSettings.FaultReport(mask).known.isEmpty()) {
+                done.finish(mask,"Kein bekanntes Fehlerbit zum Zurücksetzen."); return;
             }
             if (!port.save(mask.clone())) { done.finish(mask,"Sicherung fehlgeschlagen. Zurücksetzen abgebrochen."); return; }
             port.write(new byte[]{7},(sent,ignored,writeError) -> port.read((got,actual,readError) -> {

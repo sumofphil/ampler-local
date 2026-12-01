@@ -21,6 +21,7 @@ import java.util.Locale;
 import java.util.concurrent.ExecutorService;
 import java.util.concurrent.Executors;
 import java.util.regex.Pattern;
+import java.util.regex.Matcher;
 
 /** The foreground owns event order. SQLite writes are batched on one background thread. */
 final class DiagnosticJournal {
@@ -44,6 +45,7 @@ final class DiagnosticJournal {
     private static final DateTimeFormatter CLOCK=DateTimeFormatter.ofPattern("HH:mm:ss.SSS",Locale.ROOT).withZone(ZoneId.systemDefault());
     private static final DateTimeFormatter STAMP=DateTimeFormatter.ofPattern("uuuu-MM-dd'T'HH:mm:ss.SSSXXX",Locale.ROOT).withZone(ZoneId.systemDefault());
     private static final Pattern ADDRESS=Pattern.compile("(?i)\\b(?:[0-9a-f]{2}:){5}[0-9a-f]{2}\\b");
+    private static final Pattern RAW_MASK=Pattern.compile("\\bMaske ([A-Fa-f0-9]{16})\\b");
     private final BikeStore store;
     private final SharedPreferences trouble;
     private final ExecutorService writer=Executors.newSingleThreadExecutor();
@@ -154,6 +156,27 @@ final class DiagnosticJournal {
     private static String[] args(long ride,long session,long through) {
         return new String[]{Long.toString(ride>0?ride:session),Long.toString(through)};
     }
+    private String faultSummary(long ride,long session,long through) {
+        int reads=0, undecoded=0, known=0, unknown=0;
+        String sql="SELECT note,COUNT(*) FROM diagnostics WHERE "+filter(ride)+" AND signal='FAULT' AND value IS NOT NULL GROUP BY note";
+        try(Cursor c=store.getReadableDatabase().rawQuery(sql,args(ride,session,through))) {
+            while(c.moveToNext()) {
+                int count=c.getInt(1);
+                reads+=count;
+                Matcher found=RAW_MASK.matcher(c.getString(0));
+                if(!found.find()) { undecoded+=count; continue; }
+                String hex=found.group(1);
+                byte[] mask=new byte[8];
+                for(int i=0;i<mask.length;i++) mask[i]=(byte)Integer.parseInt(hex.substring(2*i,2*i+2),16);
+                BikeSettings.FaultReport report=new BikeSettings.FaultReport(mask);
+                known=Math.max(known,report.known.size()); unknown=Math.max(unknown,report.unknown.size());
+            }
+        }
+        String result=reads+(reads==1?" Abfrage":" Abfragen");
+        if(reads>undecoded) result+=(reads-undecoded>1?" · Höchstwerte je Abfrage · ":" · ")+BikeSettings.FaultReport.counts(known,unknown);
+        if(undecoded>0) result+=" · ohne auswertbare Rohmaske "+undecoded;
+        return result;
+    }
     String summary(long ride,long session,long through) {
         StringBuilder text=new StringBuilder();
         boolean rssi=false, mask=false, drop=false;
@@ -167,9 +190,7 @@ final class DiagnosticJournal {
                 if(signal==Signal.RSSI) rssi=true;
                 if(signal==Signal.FAULT) {
                     mask=true;
-                    int reads=c.getInt(1), maximum=c.getInt(3);
-                    text.append(reads).append(reads==1?" Abfrage":" Abfragen").append(" · maximal ").append(maximum)
-                        .append(maximum==1?" gesetztes Bit":" gesetzte Bits");
+                    text.append(faultSummary(ride,session,through));
                 } else if(signal==Signal.DROP) {
                     drop=true;
                     text.append("größter beobachteter Abfall ").append(number(c.getDouble(3))).append(" V");
@@ -189,15 +210,16 @@ final class DiagnosticJournal {
         return text.toString();
     }
     void writeReport(Writer out,long ride,long session,long through,String fallback) throws IOException {
-        out.write("Ampler Local 0.2.5 · "+(ride>0?"Fahrtdiagnose "+ride:"Verbindungsdiagnose")+"\n");
+        out.write("Ampler Local 0.2.6 · "+(ride>0?"Fahrtdiagnose "+ride:"Verbindungsdiagnose")+"\n");
         if(trouble.getBoolean((ride>0?"r"+ride:"s"+session),false))
             out.write("Aufzeichnung mit Lücken: Mindestens ein Schreibvorgang ist fehlgeschlagen.\n");
         if(ride>0) {
-            try(Cursor r=store.getReadableDatabase().rawQuery("SELECT started,ended,status,gaps FROM rides WHERE id=?",new String[]{Long.toString(ride)})) {
-                if(!r.moveToFirst()) throw new IOException("Fahrt fehlt.");
-                out.write("Beginn "+STAMP.format(Instant.ofEpochMilli(r.getLong(0)))+" · letzter Stand "+STAMP.format(Instant.ofEpochMilli(r.getLong(1)))
-                    +" · "+r.getString(2)+(r.getInt(3)!=0?" · Messlücken":"")+"\n");
-            }
+            BikeStore.Ride saved=store.ride(ride);
+            if(saved==null) throw new IOException("Fahrt fehlt.");
+            out.write("Beginn "+STAMP.format(Instant.ofEpochMilli(saved.start))+" · letzter Stand "+STAMP.format(Instant.ofEpochMilli(saved.end))
+                +" · "+saved.status+(saved.gaps?" · Messlücken":"")+"\n");
+            out.write(store.coverage(saved,through).summary()+"\n");
+            if(saved.socChange!=RideMath.SOC_STABLE) out.write(RideMath.socNote(saved.socChange)+"\n");
         }
         if(ride<=0 && session==0) { out.write("Bisherige Meldungen vor Verbindungsbeginn\n"+fallback+"\n"); return; }
         String sql="SELECT wall,elapsed,signal,value,note FROM diagnostics WHERE "+filter(ride)+" ORDER BY id";

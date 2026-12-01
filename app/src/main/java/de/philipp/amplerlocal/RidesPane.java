@@ -118,9 +118,10 @@ final class RidesPane {
         String energy=r.energyMs>0?fmt("%.1f Wh",r.wh):"—";
         String consumption=r.energyMs>0 && r.energyMeters>0?fmt("%.1f Wh/km",r.wh*1000/r.energyMeters):"—";
         return date(r.start)+"\n"+km(r.meters)+" · Fahrzeit "+duration(r.moving)+"\nØ "+average+" · Max. "+fmt("%.1f km/h",r.max)+
-            "\nEnergie "+energy+" · Verbrauch "+consumption+"\nMessabdeckung Energie "+(r.observed>0?fmt("%.0f %%",100.0*r.energyMs/r.observed):"—")+
-            (RideMath.charge(r.firstSoc)&&RideMath.charge(r.lastSoc)?fmt(" · Akku %.0f → %.0f %%",r.firstSoc,r.lastSoc):"")+
-            (r.gaps || r.status.equals("unterbrochen")?"\nAufzeichnung mit Unterbrechung":"");
+            "\nEnergie "+energy+" · Verbrauch "+consumption+
+            (RideMath.charge(r.firstSoc)&&RideMath.charge(r.lastSoc)?fmt("\nAkku %.0f → %.0f %%",r.firstSoc,r.lastSoc):"")+
+            (r.socChange==RideMath.SOC_STABLE?"":"\n"+RideMath.socNote(r.socChange))+
+            (r.status.equals("unterbrochen")?"\nAufzeichnung unterbrochen":"");
     }
     private void chart(LinearLayout p,String title,List<double[]> one,List<double[]> two,int val,String unit) {
         a.add(p,a.text(title,14,a.INK,true),12);
@@ -129,8 +130,10 @@ final class RidesPane {
     }
     private void detail(BikeStore.Ride first,BikeStore.Ride second) {
         ScrollView scroll=new ScrollView(a); LinearLayout body=a.column(); body.setPadding(a.dp(16),a.dp(4),a.dp(16),a.dp(12)); scroll.addView(body);
-        a.add(body,a.text((second==null?"":"A · ")+stats(first),15,a.INK,false),8);
-        if(second!=null) a.add(body,a.text("B · "+stats(second),15,RideChart.ORANGE,false),10);
+        TextView firstStats=a.text((second==null?"":"A · ")+stats(first),15,a.INK,false);
+        TextView secondStats=second==null?null:a.text("B · "+stats(second),15,RideChart.ORANGE,false);
+        a.add(body,firstStats,8);
+        if(secondStats!=null) a.add(body,secondStats,10);
         LinearLayout actions=a.row(); Button compare=a.button("Vergleichen",false), export=a.button("GPX exportieren",false);
         boolean hasTrack=a.app.store.fixes(first.id)>0;
         a.weighted(actions,compare,hasTrack?6:0); if(hasTrack) a.weighted(actions,export,0);
@@ -153,16 +156,22 @@ final class RidesPane {
         if(first.gps && !hasTrack) a.add(body,a.text("Für diese Fahrt sind keine GPS-Punkte vorhanden.",13,a.MUTED,false),12);
         AlertDialog dialog=new AlertDialog.Builder(a).setTitle(second==null?"Fahrtdetails":"Fahrtenvergleich").setView(scroll)
             .setPositiveButton("Schließen",null).show();
-        if(second==null) {
-            long through=a.app.journal.through();
-            a.app.journal.afterFlush(() -> {
-                String summary;
-                try { summary=a.app.journal.summary(first.id,0,through); }
-                catch(RuntimeException e) { summary="Diagnoseübersicht konnte nicht gelesen werden."; }
-                final String label=summary.trim();
-                a.runOnUiThread(() -> { if(dialog.isShowing()) diagnosisText.setText(label); });
-            });
-        }
+        long through=a.app.journal.through();
+        a.app.journal.afterFlush(() -> {
+            try {
+                String firstCoverage=a.app.store.coverage(first,through).summary();
+                String secondCoverage=second==null?"":a.app.store.coverage(second,through).summary();
+                String summary=second==null?a.app.journal.summary(first.id,0,through).trim():"";
+                a.runOnUiThread(() -> {
+                    if(!dialog.isShowing()) return;
+                    firstStats.append("\n"+firstCoverage);
+                    if(secondStats!=null) secondStats.append("\n"+secondCoverage);
+                    else diagnosisText.setText(summary);
+                });
+            } catch(RuntimeException e) {
+                a.runOnUiThread(() -> { if(dialog.isShowing()) firstStats.append("\nMessabdeckung konnte nicht gelesen werden."); });
+            }
+        });
         diagnosis.setOnClickListener(v -> { dialog.dismiss(); a.exportDiagnosis(first.id,first.start); });
         export.setOnClickListener(v -> { dialog.dismiss(); pickExport(first); });
         compare.setOnClickListener(v -> {
