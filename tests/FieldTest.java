@@ -80,8 +80,51 @@ public class FieldTest {
         Port lost=new Port(mask,null); BikeTransactions.clear(lost,mask,lost::done);
         check(lost.result==null && lost.message.contains("unbestätigt"),"missing fault readback");
     }
+    static void rideDiagnostics() {
+        RideMath ride=new RideMath();
+        ride.add(sample(1000,0,100,50,0,62));
+        ride.breakSegment();
+        ride.add(sample(341000,0,100,50,0,62));
+        ride.add(sample(345400,0,100,50,0,72));
+        check(ride.socChange==RideMath.SOC_AFTER_GAP && ride.lastSoc==72,"delayed SOC refresh after reconnect");
+        near(ride.wh,0,"SOC rebound does not create electrical energy");
+        RideMath later=new RideMath();
+        later.add(sample(1000,0,100,50,0,62)); later.breakSegment();
+        for(int i=0;i<6;i++) later.add(sample(300000+i*4000,0,100,50,0,i==5?72:62));
+        check(later.socChange==RideMath.SOC_RISE,"late rise belongs to current segment");
+
+        RideCoverage coverage=new RideCoverage(0,800000,800000,true);
+        coverage.event("Aufzeichnung begonnen",0,Double.NaN);
+        coverage.event(RideCoverage.GAP,525999,Double.NaN);
+        coverage.event(RideCoverage.GAP,600000,Double.NaN);
+        coverage.event(RideCoverage.RESUME,867493,Double.NaN);
+        coverage.event(RideCoverage.GAP,1168972,Double.NaN);
+        coverage.event("Aufzeichnung beendet",1357129,Double.NaN);
+        near(coverage.gapMs(),529651,"duplicate disconnect and trailing open gap");
+        check(coverage.summary().contains("0:22:37") && coverage.summary().contains("0:08:50") &&
+            coverage.summary().contains("59 %"),"energy share uses total elapsed recording time");
+        RideCoverage legacy=new RideCoverage(60000,45000,30000,true);
+        check(legacy.summary().contains("ca. 0:00:15") && legacy.summary().contains("50 %"),"label estimated gap for archived rides");
+        check(new RideCoverage(0,0,0,true).summary().contains("unbekannt"),"unmeasured archive stays unknown");
+
+        byte[] unknown={0,0,0,0,(byte)0xdd,(byte)0xdd,(byte)0xdd,(byte)0xdd};
+        BikeSettings.FaultReport bits=new BikeSettings.FaultReport(unknown);
+        check(bits.known.isEmpty() && bits.unknown.size()==24,"field mask has only unknown bits");
+        Port noClear=new Port(unknown,unknown); BikeTransactions.clear(noClear,unknown,noClear::done);
+        check(noClear.writes==0 && noClear.saves==0,"unknown bits cannot trigger a reset");
+        ConnectionStatus link=new ConnectionStatus();
+        link.begin("A","stable-A"); link.connected(); link.measured(1000);
+        check(link.failed().equals("Verbindung verloren"),"established link lost");
+        link.begin("A",null);
+        check(link.failed().contains("Wiederverbinden") && link.progress(11000).contains("0:00:10 · Wiederverbindungsversuche 1"),"retry count and last data age");
+        link.begin("A2","stable-A"); link.connected(); link.measured(13000);
+        check(link.progress(14000).isEmpty(),"successful data resets outage");
+        link.failed(); link.begin("B",null);
+        check(link.failed().equals("Rad beim Verbinden nicht erreicht") && link.progress(15000).contains("Noch kein Messwert"),"bikes have separate retry history");
+    }
     public static void main(String[] args) throws Exception {
         transactions();
+        rideDiagnostics();
         byte[] full={(byte)255,(byte)255,(byte)255,0,0,0,63};
         check(Arrays.equals(BikeSettings.decode(full,127),new int[]{25,250,150,10,100,50}),"type 127 ends");
         check(Arrays.equals(BikeSettings.decode(full,126),new int[]{35,350,150,10,100,50}),"legacy ends");
@@ -100,10 +143,11 @@ public class FieldTest {
         check(!BikeSettings.sameFields(null,null),"missing readback"); check(!BikeSettings.sameFields(new byte[4],full),"short readback");
         check(BikeSettings.sameFields(full,Arrays.copyOf(full,6)),"opaque trailing bytes ignored for field confirmation");
         byte[] fault={(byte)0xdd,(byte)0xdd,(byte)0x80,0x20,0,9,0,0,0,1};
-        java.util.List<String> labels=BikeSettings.faultLabels(BikeSettings.faultMask(fault));
-        check(labels.size()==5 && labels.get(1).startsWith("10 · Motor-Hall") && labels.get(2).startsWith("28 ·") && labels.get(3).startsWith("31 ·") && labels.get(4).startsWith("63 ·"),"MSB numbering and unassigned bits");
+        BikeSettings.FaultReport report=new BikeSettings.FaultReport(BikeSettings.faultMask(fault));
+        java.util.List<String> labels=report.known;
+        check(labels.size()==4 && labels.get(1).startsWith("10 · Motor-Hall") && labels.get(2).startsWith("28 ·") && labels.get(3).startsWith("31 ·") && report.unknown.equals(java.util.Collections.singletonList("63")),"MSB numbering and unassigned bits");
         reject(()->BikeSettings.faultMask(new byte[10])); reject(()->BikeSettings.faultMask(new byte[2]));
-        check(BikeSettings.faultLabels(new byte[8]).isEmpty(),"clear register");
+        check(new BikeSettings.FaultReport(new byte[8]).known.isEmpty(),"clear register");
         RideMath m=new RideMath(); m.add(sample(1000,18,100,48,2,80)); m.add(sample(11000,18,150,48,2,79));
         near(m.meters,50,"odo difference"); near(m.wh,96.0/360,"trapezoidal electrical Wh"); near(m.movingMs,10000,"moving time");
         m.add(sample(11000,60,200,48,2,79)); near(m.meters,50,"duplicate monotonic timestamp");
@@ -112,13 +156,13 @@ public class FieldTest {
         m.add(sample(41000,18,1000,48,1,78)); near(m.meters,60,"timeout creates independent segment"); check(m.incomplete,"gaps flagged");
         m.add(sample(43000,18,2,48,1,78)); near(m.meters,70,"odometer reset fallback");
         m.breakSegment(); m.add(sample(45000,18,5000,Double.NaN,1,79)); m.add(sample(47000,18,5010,48,1,88));
-        near(m.meters,80,"no bridge after disconnect"); near(m.energyMeters,70,"Wh/km uses distance from electrically measured intervals only"); check(m.charged,"charge jump"); near(m.energyMs,22000,"missing power intervals excluded");
+        near(m.meters,80,"no bridge after disconnect"); near(m.energyMeters,70,"Wh/km uses distance from electrically measured intervals only"); check(m.socChange==RideMath.SOC_AFTER_GAP,"revised SOC after a gap"); near(m.energyMs,22000,"missing power intervals excluded");
         check(Double.isNaN(RideMath.rangeKm(5,1000,1)),"insufficient charge drop");
         check(Double.isNaN(RideMath.rangeKm(101,1000,3)),"invalid SOC");
         near(RideMath.rangeKm(70,20000,25),56,"per-bike range");
         RideMath charging=new RideMath();
         for(int i=0;i<6;i++) charging.add(sample(2000*i,0,1,48,0,70+i));
-        check(charging.charged,"gradual charging excluded from range history");
+        check(charging.socChange==RideMath.SOC_RISE,"gradual SOC rise excludes percent-based range without establishing a charge");
         StringWriter out=new StringWriter(); GpxWriter gpx=new GpxWriter(out);
         gpx.start(2); gpx.point(1,0,54.12,12.1,10.2); gpx.point(3,20000,54.13,12.11,Double.NaN); gpx.end();
         DocumentBuilderFactory f=DocumentBuilderFactory.newInstance(); f.setNamespaceAware(true);

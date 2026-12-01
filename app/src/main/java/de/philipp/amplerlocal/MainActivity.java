@@ -267,7 +267,7 @@ public final class MainActivity extends Activity  {
             .setNegativeButton("Abbrechen",null).setPositiveButton("Entfernen",(d,w) -> {
                 demo=false; client.stopScan(); client.disconnect(true); client.forget(); app.shareNotice=""; showShares(); updateLastButton();
             }).show());
-        add(page,text("Ampler Local 0.2.5 · Offline",11,MUTED,false),18);
+        add(page,text("Ampler Local 0.2.6 · Offline",11,MUTED,false),18);
     }
     private void pickShare() {
         Intent picker=new Intent(Intent.ACTION_OPEN_DOCUMENT).addCategory(Intent.CATEGORY_OPENABLE).setType("image/*");
@@ -468,7 +468,7 @@ public final class MainActivity extends Activity  {
         getWindow().clearFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON);
     }
     private void info() {
-        new AlertDialog.Builder(this).setTitle("Ampler Local 0.2.5")
+        new AlertDialog.Builder(this).setTitle("Ampler Local 0.2.6")
             .setMessage("Unabhängige Offline-App für ältere Ampler-Räder. Profile, Werkstattbefunde und Fahrten bleiben auf diesem Handy. Während einer gestarteten Fahrt bleibt Bluetooth auch bei gesperrtem Display verbunden. GPS ist optional. Ohne laufende Fahrt endet die Verbindung beim Verlassen der App.")
             .setPositiveButton("Schließen",null).show();
     }

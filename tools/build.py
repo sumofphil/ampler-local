@@ -68,7 +68,7 @@ def main():
     # Independent JVM checks before producing an APK.
     run("java", "-jar", CACHE / "ecj.jar", "-1.8", "-proc:none", "-warn:none",
         "-d", build / "test-classes", source / "Protocol.java", source / "G1Reading.java", source / "SerialQueue.java", source / "ReadRetry.java", source / "MaintenanceSession.java",
-        source / "BikeTransactions.java", source / "BikeSettings.java", source / "RideMath.java", source / "GpxWriter.java", source / "LoadDrop.java", ROOT / "tests/FieldTest.java",
+        source / "BikeTransactions.java", source / "BikeSettings.java", source / "RideMath.java", source / "RideCoverage.java", source / "ConnectionStatus.java", source / "GpxWriter.java", source / "LoadDrop.java", ROOT / "tests/FieldTest.java",
         ROOT / "tests/ProtocolTest.java")
     run("java", "-cp", build / "test-classes", "de.philipp.amplerlocal.ProtocolTest")
     run("java", "-cp", build / "test-classes", "de.philipp.amplerlocal.FieldTest")
@@ -93,7 +93,7 @@ def main():
         run("keytool", "-genkeypair", "-noprompt", "-storetype", "PKCS12", "-keyalg", "RSA", "-keysize", "3072",
             "-validity", "10000", "-alias", "ampler-local", "-keystore", key,
             "-dname", "CN=Ampler Local Development", "-storepass", "ampler-local-development", "-keypass", "ampler-local-development")
-    apk = build / "Ampler_Local_0.2.5.apk"
+    apk = build / "Ampler_Local_0.2.6.apk"
     run(tools / "apksigner", "sign", "--ks", key, "--ks-key-alias", "ampler-local",
         "--ks-pass", "pass:ampler-local-development", "--v4-signing-enabled", "false", "--out", apk, build / "aligned.apk")
     run(tools / "apksigner", "verify", "--verbose", "--print-certs", apk)

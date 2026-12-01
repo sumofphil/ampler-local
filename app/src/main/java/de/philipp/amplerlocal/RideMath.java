@@ -20,25 +20,50 @@ final class RideMath {
     double meters, energyMeters, wh, maxSpeed, firstSoc = Double.NaN, lastSoc = Double.NaN;
     long movingMs, energyMs, observedMs;
     int segment;
-    boolean incomplete, charged;
+    boolean incomplete;
+    static final int SOC_STABLE=0, SOC_RISE=1, SOC_AFTER_GAP=2;
+    int socChange;
     Sample previous;
     private boolean gap;
     private double lowestSoc=Double.POSITIVE_INFINITY;
+    private double socBeforeGap=Double.NaN;
+    private long firstSocAfterGap=-1;
+    boolean inGap() { return gap; }
     void breakSegment() {
-        if (!gap) { segment++; gap = true; }
+        if (!gap) {
+            segment++; gap = true;
+            beginSocSection();
+        }
         previous = null; incomplete = true;
+    }
+    void beginSocSection() {
+        socBeforeGap=lastSoc; firstSocAfterGap=-1;
+        lowestSoc=Double.POSITIVE_INFINITY;
+    }
+    static String socNote(int change) {
+        if (change==SOC_AFTER_GAP) return "Akkustand nach Verbindungspause neu gemeldet";
+        if (change==SOC_RISE) return "Anstieg des gemeldeten Akkustands";
+        return "";
+    }
+    void observeSoc(double soc,long now) {
+        if (!charge(soc)) return;
+        if (!charge(firstSoc)) firstSoc=soc;
+        if (charge(socBeforeGap)) {
+            // The first reply can still repeat the old value. Allow one refresh window.
+            if (firstSocAfterGap<0) firstSocAfterGap=now;
+            if (now-firstSocAfterGap>MAX_GAP) socBeforeGap=Double.NaN;
+            else if (soc-socBeforeGap>3) socChange=SOC_AFTER_GAP;
+        }
+        lowestSoc=Math.min(lowestSoc,soc);
+        if (soc-lowestSoc>3 && socChange==SOC_STABLE) socChange=SOC_RISE;
+        lastSoc=soc;
     }
     void add(Sample s) {
         if (!valid(s.speed)) { breakSegment(); return; }
         if (previous != null && s.elapsed <= previous.elapsed) return;
         if (previous != null && s.elapsed - previous.elapsed > MAX_GAP) breakSegment();
         gap = false;
-        if (charge(s.soc)) {
-            if (!charge(firstSoc)) firstSoc = s.soc;
-            lowestSoc=Math.min(lowestSoc,s.soc);
-            if (s.soc-lowestSoc>3) charged=true;
-            lastSoc = s.soc;
-        }
+        observeSoc(s.soc,s.elapsed);
         maxSpeed = Math.max(maxSpeed, s.speed);
         if (previous != null) {
             long dt = s.elapsed - previous.elapsed;

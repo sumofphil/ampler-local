@@ -142,7 +142,7 @@ public final class DeviceFlows extends Instrumentation {
         check(text.contains("TEST erste Meldung") && text.contains("TEST letzte Meldung") && !text.contains("TEST nach Exportgrenze"),"full ride beyond 600 events with fixed export boundary");
         check(text.split("\tTemperatur\t",-1).length-1==700 && text.contains("18 bis 20 °C"),"all 700 individual temperature readings exported");
         check(text.contains("1.6 V") && text.contains("40,0 → 38,4 V") && text.contains("2,0 → 14,0 km/h"),"measured sag with current and speed context");
-        check(text.contains("\tBluetooth-RSSI\t-73\tdBm") && text.contains("maximal 1 gesetztes Bit"),"signal strength and fault counts");
+        check(text.contains("\tBluetooth-RSSI\t-73\tdBm") && text.contains("1 bekanntes Fehlerbit gesetzt"),"signal strength and fault counts");
         check(text.contains("Maske 0000000000000000") && text.contains("Maske 8000000000000000") && text.contains("Unterspannung"),"clear and newly set controller bits exported");
         check(text.contains("Modul 127 · Normal") && text.contains("Boost") && text.contains("\tUnterstützung\t2"),"profile and confirmed assist included");
         check(!text.contains(testBike),"diagnosis omits bike address");

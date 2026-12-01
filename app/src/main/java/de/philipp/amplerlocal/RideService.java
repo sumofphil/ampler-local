@@ -36,21 +36,24 @@ public final class RideService extends Service implements LocationListener {
                 long now=SystemClock.elapsedRealtime();
                 RideMath.Sample s=app.sample(now);
                 if (!app.ble.isReady() || !bike.equals(app.bike()) || !RideMath.valid(s.speed)) {
-                    boolean wasSampling=math.previous!=null;
-                    if (wasSampling) {
-                        app.journal.note(DiagnosticJournal.Signal.RIDE,"Messlücke beginnt · aktuelle Raddaten fehlen");
+                    if (!math.inGap()) {
+                        app.journal.note(DiagnosticJournal.Signal.RIDE,RideCoverage.GAP+" · aktuelle Raddaten fehlen");
                         math.breakSegment(); app.store.checkpoint(ride,System.currentTimeMillis(),math,null);
                     }
-                    trackingPoints=false; state="Pause · warte auf Raddaten";
+                    trackingPoints=false; state="Pause · warte auf Raddaten"+app.ble.recoveryProgress(now);
                     if (!app.ble.isReady() && !app.ble.connecting() && now>=nextAttempt && bike.equals(app.bike()) && app.ble.enabled()) {
                         nextAttempt=now+35000; app.ble.connectLast();
                     }
                 } else {
                     if(math.previous!=null && now-math.previous.elapsed>RideMath.MAX_GAP) {
-                        trackingPoints=false; app.journal.note(DiagnosticJournal.Signal.RIDE,"Zeitlücke zwischen zwei Fahrtenbuch-Stichproben");
+                        trackingPoints=false;
+                        app.journal.add(DiagnosticJournal.Signal.RIDE,now-math.previous.elapsed,RideCoverage.SAMPLE_GAP,now);
                     } else if(math.incomplete && math.previous==null)
-                        app.journal.note(DiagnosticJournal.Signal.RIDE,"Messung nach Unterbrechung fortgesetzt");
+                        app.journal.note(DiagnosticJournal.Signal.RIDE,RideCoverage.RESUME);
+                    int oldChange=math.socChange;
                     math.add(s);
+                    if (oldChange!=math.socChange)
+                        app.journal.note(DiagnosticJournal.Signal.RIDE,RideMath.socNote(math.socChange)+" · "+DiagnosticJournal.number(s.soc)+" %");
                     if (!s.moving()) trackingPoints=false;
                     state=s.moving()?"Fahrt läuft":"Auto-Pause";
                     app.store.checkpoint(ride,System.currentTimeMillis(),math,s);
@@ -63,8 +66,8 @@ public final class RideService extends Service implements LocationListener {
         }
     };
     void linkLost() {
-        if (ride<0 || math.previous==null) return;
-        app.journal.note(DiagnosticJournal.Signal.RIDE,"Messlücke beginnt · Verbindung unterbrochen");
+        if (ride<0 || math.inGap()) return;
+        app.journal.note(DiagnosticJournal.Signal.RIDE,RideCoverage.GAP+" · Verbindung unterbrochen");
         math.breakSegment(); trackingPoints=false;
         try { app.store.checkpoint(ride,System.currentTimeMillis(),math,null); }
         catch(RuntimeException e) { finish("unterbrochen","Fahrt konnte nicht weiter gespeichert werden."); }

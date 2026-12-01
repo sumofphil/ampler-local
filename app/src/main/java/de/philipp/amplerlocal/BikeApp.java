@@ -163,14 +163,16 @@ public final class BikeApp extends Application implements BleClient.Listener {
     }
     @Override public boolean onFaultMask(byte[] mask,boolean beforeClear) {
         String bike=bike(), key="befund:"+bike, hex=Protocol.hex(mask);
-        java.util.List<String> labels=BikeSettings.faultLabels(mask);
-        journal.add(Signal.FAULT,labels.size(),(beforeClear?"Vor manuellem Zurücksetzen · ":"")+"Maske "+hex+
-            (labels.isEmpty()?" · keine Bits gesetzt":" · "+String.join(", ",labels)),SystemClock.elapsedRealtime());
+        BikeSettings.FaultReport report=new BikeSettings.FaultReport(mask);
+        String description=report.summary();
+        if (!report.known.isEmpty()) description+=" · "+String.join(", ",report.known);
+        journal.add(Signal.FAULT,report.known.size()+report.unknown.size(),(beforeClear?"Vor manuellem Zurücksetzen · ":"")+
+            "Maske "+hex+" · "+description,SystemClock.elapsedRealtime());
         if (!beforeClear && hex.equals(history.getString(key,""))) return true;
         try {
-            if (!BikeSettings.faultLabels(mask).isEmpty() || beforeClear)
+            if (!report.known.isEmpty() || !report.unknown.isEmpty() || beforeClear)
                 store.addEntry(bike,beforeClear?"Befund vor Zurücksetzen":"Controller-Befund",
-                    String.join("\n",BikeSettings.faultLabels(mask))+"\nMaske "+hex,odometer(),0);
+                    description+"\nMaske "+hex,odometer(),0);
             history.edit().putString(key,hex).apply();
             if(screen!=null) screen.bookChanged();
             return true;
