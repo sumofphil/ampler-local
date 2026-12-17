@@ -28,12 +28,13 @@ final class RidesPane {
     private boolean wasRecording,pending,pendingGps;
     private String requestedBike;
     private long exportRide=-1;
+    private int exportFormat;
     private int shown=15;
     RidesPane(MainActivity activity,LinearLayout page) {
         a=activity; a.add(page,a.text("Fahrtenbuch",23,a.INK,true),12);
         LinearLayout card=a.card(); a.add(page,card,12);
         status=a.text("",15,a.INK,true); a.add(card,status,0);
-        gps=new CheckBox(a); gps.setText("Route mit Handy-GPS aufzeichnen"); a.add(card,gps,8);
+        gps=new CheckBox(a); gps.setText(a.s("Route mit Handy-GPS aufzeichnen")); a.add(card,gps,8);
         start=a.button("Fahrt starten",true); stop=a.button("Fahrt beenden",true);
         a.add(card,start,8); a.add(card,stop,8);
         start.setOnClickListener(v -> { pending=true; pendingGps=gps.isChecked(); requestedBike=a.app.bike(); prepare(); });
@@ -50,7 +51,7 @@ final class RidesPane {
             RideService trip=a.app.trip; RideMath m=trip.math;
             status.setText(trip.state+" · "+trip.gpsState+"\n"+km(m.meters)+" · "+duration(m.movingMs)
                 +" · "+(m.energyMs>0?fmt("%.1f Wh",m.wh):"— Wh"));
-        } else if(recording) status.setText("Aufzeichnung startet …");
+        }         else if(recording) status.setText(a.s("Aufzeichnung startet …"));
         else status.setText(!a.app.tripMessage.isEmpty()?a.app.tripMessage:
             a.client.isReady()?"Fahrt bereit · Auto-Pause unter 1 km/h":"Zum Aufzeichnen zuerst das Fahrrad verbinden.");
         if(wasRecording && !recording) history();
@@ -59,7 +60,7 @@ final class RidesPane {
     private void prepare() {
         if(!pending) return;
         if(!a.client.isReady() || !java.util.Objects.equals(a.app.bike(),requestedBike) || a.app.recording() || a.demoMode()) {
-            pending=false; sync(); a.message("Zum Start das gewünschte Rad verbinden."); return;
+            pending=false; sync();             a.message(a.s("Zum Start das gewünschte Rad verbinden.")); return;
         }
         if(pendingGps && a.checkSelfPermission(Manifest.permission.ACCESS_FINE_LOCATION)!=PackageManager.PERMISSION_GRANTED) {
             a.requestPermissions(new String[]{Manifest.permission.ACCESS_COARSE_LOCATION,Manifest.permission.ACCESS_FINE_LOCATION},31); return;
@@ -81,7 +82,7 @@ final class RidesPane {
     }
     private void offerWithoutGps(String reason) {
         pending=false; sync();
-        new AlertDialog.Builder(a).setTitle("Fahrt ohne Route aufzeichnen?").setMessage(reason+" Die Fahrraddaten lassen sich weiterhin aufzeichnen.")
+        new AlertDialog.Builder(a).setTitle(a.s("Fahrt ohne Route aufzeichnen?")).setMessage(a.s(reason+" Die Fahrraddaten lassen sich weiterhin aufzeichnen."))
             .setNegativeButton("Abbrechen",null).setPositiveButton("Ohne GPS starten",(d,w) -> {
                 gps.setChecked(false); pending=true; pendingGps=false; prepare();
             }).show();
@@ -143,6 +144,12 @@ final class RidesPane {
         if(second==null) {
             a.add(body,diagnosis,8);
             a.add(body,diagnosisText,8);
+            LinearLayout reportActions=a.row();
+            Button csv=a.button("CSV exportieren",false), pdf=a.button("PDF-Bericht",false);
+            a.weighted(reportActions,csv,6); a.weighted(reportActions,pdf,0);
+            a.add(body,reportActions,8);
+            csv.setOnClickListener(v -> { dialog.dismiss(); pickReport(first,35,".csv","text/csv"); });
+            pdf.setOnClickListener(v -> { dialog.dismiss(); pickReport(first,36,".pdf","application/pdf"); });
         }
         List<double[]> one=a.app.store.distanceBins(first), two=second==null?Collections.emptyList():a.app.store.distanceBins(second);
         a.add(body,a.text("Verlauf ab Fahrtbeginn",18,a.INK,true),18);
@@ -154,7 +161,7 @@ final class RidesPane {
         a.add(body,a.text("Grün · Normal     Orange · Boost\nMittelwerte je km/h in der Auswahl",13,a.MUTED,false),4);
         chart(body,"Leistung nach Tempo (W)",normal,boost,2,"km/h"); chart(body,"Spannung nach Tempo (V)",normal,boost,3,"km/h");
         if(first.gps && !hasTrack) a.add(body,a.text("Für diese Fahrt sind keine GPS-Punkte vorhanden.",13,a.MUTED,false),12);
-        AlertDialog dialog=new AlertDialog.Builder(a).setTitle(second==null?"Fahrtdetails":"Fahrtenvergleich").setView(scroll)
+        AlertDialog dialog=new AlertDialog.Builder(a).setTitle(a.s(second==null?"Fahrtdetails":"Fahrtenvergleich")).setView(scroll)
             .setPositiveButton("Schließen",null).show();
         long through=a.app.journal.through();
         a.app.journal.afterFlush(() -> {
@@ -182,15 +189,65 @@ final class RidesPane {
         });
     }
     private void pickExport(BikeStore.Ride r) {
-        exportRide=r.id;
+        exportRide=r.id; exportFormat=34;
         Intent i=new Intent(Intent.ACTION_CREATE_DOCUMENT).setType("application/gpx+xml").addCategory(Intent.CATEGORY_OPENABLE)
             .putExtra(Intent.EXTRA_TITLE,"Ampler_"+new SimpleDateFormat("yyyyMMdd_HHmm",Locale.ROOT).format(new Date(r.start))+".gpx");
         try { a.startActivityForResult(i,34); } catch(RuntimeException e) { exportRide=-1; a.message("Dateiauswahl nicht verfügbar."); }
+    }
+    private void pickReport(BikeStore.Ride r,int request,String suffix,String mime) {
+        exportRide=r.id; exportFormat=request;
+        Intent i=new Intent(Intent.ACTION_CREATE_DOCUMENT).setType(mime).addCategory(Intent.CATEGORY_OPENABLE)
+            .putExtra(Intent.EXTRA_TITLE,"Ampler_"+new SimpleDateFormat("yyyyMMdd_HHmm",Locale.ROOT).format(new Date(r.start))+suffix);
+        try { a.startActivityForResult(i,request); } catch(RuntimeException e) { exportRide=-1; a.message("Dateiauswahl nicht verfügbar."); }
+    }
+    private static String csv(Cursor c,int index) {
+        if(c.isNull(index)) return "";
+        return String.format(Locale.ROOT,"%.3f",c.getDouble(index)).replace(',', '.');
     }
     void exportResult(int result,Intent data) {
         final long id=exportRide; exportRide=-1;
         if(result!=Activity.RESULT_OK || data==null || data.getData()==null || id<0) return;
         Uri uri=data.getData(); BikeApp app=a.app;
+        if(exportFormat==35) {
+            new Thread(() -> {
+                String msg;
+                try(OutputStream stream=app.getContentResolver().openOutputStream(uri,"wt");
+                    Cursor samples=app.store.samples(id);
+                    Writer out=stream==null?null:new BufferedWriter(new OutputStreamWriter(stream,StandardCharsets.UTF_8))) {
+                    if(out==null) throw new IOException("Datei nicht verfügbar");
+                    out.write("Zeit,Segment,Strecke_m,Geschwindigkeit_kmh,Leistung_W,Spannung_V,Strom_A,Unterstuetzung,Akkustand_pct\n");
+                    while(samples.moveToNext()) {
+                        out.write(String.format(Locale.ROOT,"%d,%d,%.2f,%s,%s,%s,%s,%s,%s\n",
+                            samples.getLong(0),samples.getInt(1),samples.getDouble(2),
+                            csv(samples,3),csv(samples,4),csv(samples,5),csv(samples,6),csv(samples,7),csv(samples,8)));
+                    }
+                    out.flush(); msg="CSV-Fahrdaten gespeichert.";
+                } catch(Exception e) { msg="CSV-Export fehlgeschlagen: "+e.getMessage(); }
+                final String feedback=msg; a.runOnUiThread(() -> a.message(feedback));
+            },"CSV-Export").start();
+            exportFormat=0; return;
+        }
+        if(exportFormat==36) {
+            BikeStore.Ride ride=app.store.ride(id);
+            new Thread(() -> {
+                String msg;
+                try(OutputStream stream=app.getContentResolver().openOutputStream(uri,"w")) {
+                    if(stream==null) throw new IOException("Datei nicht verfügbar");
+                    java.util.List<String> lines=new java.util.ArrayList<>();
+                    lines.add("Ampler Local 0.2.7 - Fahrbericht");
+                    lines.add(date(ride.start));
+                    lines.add(km(ride.meters)+"  Fahrzeit "+duration(ride.moving));
+                    lines.add("Maximaltempo "+fmt("%.1f km/h",ride.max));
+                    lines.add("Energie "+fmt("%.1f Wh",ride.wh)+"  Verbrauch "+(ride.energyMeters>0?fmt("%.1f Wh/km",ride.wh*1000/ride.energyMeters):"nicht verfuegbar"));
+                    if(RideMath.charge(ride.firstSoc)&&RideMath.charge(ride.lastSoc))
+                        lines.add(fmt("Akku %.0f -> %.0f Prozent",ride.firstSoc,ride.lastSoc));
+                    lines.add("Aufzeichnungsstatus: "+ride.status);
+                    PdfWriter.write(stream,lines); msg="PDF-Bericht gespeichert.";
+                } catch(Exception e) { msg="PDF-Export fehlgeschlagen: "+e.getMessage(); }
+                final String feedback=msg; a.runOnUiThread(() -> a.message(feedback));
+            },"PDF-Export").start();
+            exportFormat=0; return;
+        }
         new Thread(() -> {
             String msg;
             try(OutputStream stream=app.getContentResolver().openOutputStream(uri,"wt");
@@ -208,10 +265,12 @@ final class RidesPane {
     }
     void save(Bundle b) {
         b.putLong("gpx",exportRide); b.putBoolean("gps",gps.isChecked()); b.putBoolean("ridePending",pending);
+        b.putInt("exportFormat",exportFormat);
         b.putBoolean("pendingGps",pendingGps); b.putString("pendingBike",requestedBike);
     }
     void restore(Bundle b) {
         exportRide=b.getLong("gpx",-1); gps.setChecked(b.getBoolean("gps")); pending=b.getBoolean("ridePending");
+        exportFormat=b.getInt("exportFormat");
         pendingGps=b.getBoolean("pendingGps"); requestedBike=b.getString("pendingBike");
     }
 }

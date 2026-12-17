@@ -116,6 +116,11 @@ final class BikeStore extends SQLiteOpenHelper {
         v.put("lat",lat); v.put("lon",lon); number(v,"elevation",elevation); getWritableDatabase().insertOrThrow("track",null,v);
     }
     Cursor track(long ride) { return getReadableDatabase().rawQuery("SELECT time,segment,lat,lon,elevation FROM track WHERE ride=? ORDER BY rowid",new String[]{String.valueOf(ride)}); }
+    Cursor samples(long ride) {
+        return getReadableDatabase().rawQuery(
+            "SELECT time,segment,meters,speed,watts,volts,amps,assist,soc FROM samples WHERE ride=? ORDER BY time,rowid",
+            new String[]{String.valueOf(ride)});
+    }
     int fixes(long ride) {
         try (Cursor c=getReadableDatabase().rawQuery("SELECT COUNT(*) FROM track WHERE ride=?",new String[]{String.valueOf(ride)})) { c.moveToFirst(); return c.getInt(0); }
     }
@@ -148,6 +153,15 @@ final class BikeStore extends SQLiteOpenHelper {
         List<Ride> result=new ArrayList<>();
         try (Cursor c=getReadableDatabase().rawQuery(RIDE_SELECT+" WHERE bike=? ORDER BY id DESC",new String[]{bike})) {
             while(c.moveToNext()) result.add(new Ride(c));
+        }
+        return result;
+    }
+    List<String> bikes() {
+        List<String> result=new ArrayList<>();
+        try (Cursor c=getReadableDatabase().rawQuery(
+            "SELECT bike FROM (SELECT bike FROM rides UNION SELECT bike FROM service UNION SELECT bike FROM presets) ORDER BY bike",
+            null)) {
+            while(c.moveToNext()) result.add(c.getString(0));
         }
         return result;
     }

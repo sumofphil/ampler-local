@@ -55,13 +55,13 @@ final class WorkshopPane {
     }
     private void confirmClear() {
         byte[] mask=a.client.faultMask(); String bike=a.app.bike(); if(mask==null || bike==null) return;
-        new AlertDialog.Builder(a).setTitle("Fehlermeldungen zurücksetzen?")
+        new AlertDialog.Builder(a).setTitle(a.s("Fehlermeldungen zurücksetzen?"))
             .setMessage(new BikeSettings.FaultReport(mask).details()+"\n\nDie App sichert den Befund im Wartungsbuch und liest die Fehlerbits anschließend erneut.")
             .setNegativeButton("Abbrechen",null).setPositiveButton("Zurücksetzen",(d,w) -> a.client.clearFaults(bike,mask)).show();
     }
     void book() {
         sync(); entries.removeAllViews(); String bike=a.app.bike();
-        if(bike==null) { dueText.setText("Zuerst ein Fahrrad verbinden."); return; }
+        if(bike==null) { dueText.setText(a.s("Zuerst ein Fahrrad verbinden.")); return; }
         List<BikeStore.Entry> all=a.app.store.entries(bike); double km=a.app.odometer(); int due=0;
         for(BikeStore.Entry e:all) {
             boolean now=e.due(km); if(now) due++;
@@ -71,7 +71,7 @@ final class WorkshopPane {
             if(e.interval>0 && !e.retired) a.add(entries,a.text(String.format(Locale.GERMANY,"Fällig bei %,.1f km",e.odo+e.interval),13,now?a.GREEN:a.MUTED,now),4);
             if(now) {
                 Button done=a.button("Als erledigt eintragen",false); a.add(entries,done,4);
-                done.setOnClickListener(v -> new AlertDialog.Builder(a).setTitle("Wartung als erledigt eintragen?").setMessage(e.title)
+                done.setOnClickListener(v -> new AlertDialog.Builder(a).setTitle(a.s("Wartung als erledigt eintragen?")).setMessage(e.title)
                     .setNegativeButton("Abbrechen",null).setPositiveButton("Erledigt",(d,w) -> {
                         if(!bike.equals(a.app.bike())) return;
                         try { a.app.store.complete(bike,e,a.app.odometer()); book(); }
@@ -89,7 +89,7 @@ final class WorkshopPane {
         EditText odo=input(fields,"Kilometerstand",true); double current=a.app.odometer();
         if(Double.isFinite(current)) odo.setText(String.format(Locale.GERMANY,"%.1f",current));
         EditText interval=input(fields,"Erinnerung nach km (optional)",true);
-        AlertDialog dialog=new AlertDialog.Builder(a).setTitle("Wartung eintragen").setView(fields)
+        AlertDialog dialog=new AlertDialog.Builder(a).setTitle(a.s("Arbeit eintragen")).setView(fields)
             .setNegativeButton("Abbrechen",null).setPositiveButton("Speichern",null).create();
         dialog.setOnShowListener(v -> dialog.getButton(-1).setOnClickListener(btn -> {
             String name=title.getText().toString().trim(); if(name.isEmpty()) { title.setError("Bezeichnung eingeben"); return; }

@@ -93,7 +93,7 @@ def main():
         run("keytool", "-genkeypair", "-noprompt", "-storetype", "PKCS12", "-keyalg", "RSA", "-keysize", "3072",
             "-validity", "10000", "-alias", "ampler-local", "-keystore", key,
             "-dname", "CN=Ampler Local Development", "-storepass", "ampler-local-development", "-keypass", "ampler-local-development")
-    apk = build / "Ampler_Local_0.2.6.apk"
+    apk = build / "Ampler_Local_0.2.7.apk"
     run(tools / "apksigner", "sign", "--ks", key, "--ks-key-alias", "ampler-local",
         "--ks-pass", "pass:ampler-local-development", "--v4-signing-enabled", "false", "--out", apk, build / "aligned.apk")
     run(tools / "apksigner", "verify", "--verbose", "--print-certs", apk)

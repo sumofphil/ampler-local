@@ -41,6 +41,9 @@ import java.util.HashMap;
 import java.util.Locale;
 
 public final class MainActivity extends Activity  {
+    @Override protected void attachBaseContext(android.content.Context base) {
+        super.attachBaseContext(AppLocale.apply(base));
+    }
     static final int INK=Color.rgb(26,43,36), GREEN=Color.rgb(39,99,78), PAPER=Color.rgb(245,245,239);
     static final int MUTED=Color.rgb(100,114,103), LINE=Color.rgb(221,226,216), WHITE=Color.WHITE;
     private final Handler handler=new Handler(Looper.getMainLooper());
@@ -58,10 +61,12 @@ public final class MainActivity extends Activity  {
     private Button importShare, removeShare;
     private long nextShareExpiry=Long.MAX_VALUE;
     private static final int PICK_SHARE=40;
+    private static final int BACKUP=41, RESTORE=42;
     private Button assistZero, demoButton, forget;
     private int tab;
     boolean demoMode() { return demo; }
-    void message(String text) { Toast.makeText(this,text,Toast.LENGTH_LONG).show(); }
+    String s(String text) { return AppLocale.tr(this,text); }
+    void message(String text) { Toast.makeText(this,s(text),Toast.LENGTH_LONG).show(); }
     private TextView stateTitle,stateDetail,battery,age,firmware,controlState,logText,deviceHint;
     private ProgressBar batteryBar;
     private LinearLayout deviceList,logPanel;
@@ -78,11 +83,11 @@ public final class MainActivity extends Activity  {
     private String firmwareDetails="";
     private final Runnable ageTick=new Runnable() {
         @Override public void run() {
-            if (demo) age.setText("Demo · Beispieldaten");
-            else if (lastReading==0) age.setText("Noch keine Messwerte");
+            if (demo) age.setText(s("Demo · Beispieldaten"));
+            else if (lastReading==0) age.setText(s("Noch keine Messwerte"));
             else {
                 long seconds=(SystemClock.elapsedRealtime()-lastReading)/1000;
-                age.setText(seconds<2 ? "Gerade aktualisiert" : "Letzter Messwert vor " + seconds + " s");
+                age.setText(seconds<2 ? s("Gerade aktualisiert") : s("Letzter Messwert vor ") + seconds + ("en".equals(AppLocale.language(this))?" s":" s"));
             }
             if (System.currentTimeMillis()>=nextShareExpiry) showShares();
             if(tab==0 && logPanel.getVisibility()==View.VISIBLE) showLog();
@@ -112,15 +117,15 @@ public final class MainActivity extends Activity  {
         assistOne.setOnClickListener(v -> client.setAssist(1));
         assistTwo.setOnClickListener(v -> client.setAssist(2));
         calibrateButton.setOnClickListener(v -> new AlertDialog.Builder(this)
-            .setTitle("Drehmomentsensor kalibrieren")
+            .setTitle(s("Drehmomentsensor kalibrieren"))
             .setMessage("Stelle das Fahrrad ruhig ab. Nimm die Füße von den Pedalen und richte die linke Tretkurbel waagerecht nach vorn aus.\n\nWährend der Kalibrierung die Pedale unbelastet lassen. Die LED am Rad leuchtet orange und wird zum Abschluss grün.")
-            .setNegativeButton("Abbrechen",null)
-            .setPositiveButton("Kalibrierung starten",(d,w) -> client.calibrateSensor()).show());
+            .setNegativeButton(s("Abbrechen"),null)
+            .setPositiveButton(s("Kalibrierung starten"),(d,w) -> client.calibrateSensor()).show());
         restartButton.setOnClickListener(v -> new AlertDialog.Builder(this)
-            .setTitle("Software-Neustart auslösen?")
+            .setTitle(s("Software-Neustart auslösen?"))
             .setMessage("Laut Hersteller werden dabei Einstellungen des Fahrrads zurückgesetzt. Das Rad schaltet sich aus und die Bluetooth-Verbindung endet.\n\nSchalte das Rad danach am Powerknopf wieder ein und verbinde die App erneut.")
-            .setNegativeButton("Abbrechen",null)
-            .setPositiveButton("Neustart auslösen",(d,w) -> client.restartSoftware()).show());
+            .setNegativeButton(s("Abbrechen"),null)
+            .setPositiveButton(s("Neustart auslösen"),(d,w) -> client.restartSoftware()).show());
         calibrationDoneButton.setOnClickListener(v -> client.finishCalibration());
     }
     int dp(float n) { return Math.round(n*getResources().getDisplayMetrics().density); }
@@ -129,7 +134,7 @@ public final class MainActivity extends Activity  {
         if (border!=0) d.setStroke(dp(1),border); return d;
     }
     TextView text(String value,float size,int color,boolean bold) {
-        TextView t=new TextView(this); t.setText(value); t.setTextSize(size); t.setTextColor(color);
+        TextView t=new TextView(this); t.setText(AppLocale.tr(this,value)); t.setTextSize(size); t.setTextColor(color);
         t.setFontFeatureSettings("tnum");
         if (bold) t.setTypeface(Typeface.create("sans-serif-medium",Typeface.NORMAL));
         return t;
@@ -143,7 +148,7 @@ public final class MainActivity extends Activity  {
         LinearLayout.LayoutParams p=new LinearLayout.LayoutParams(0,-2,1); p.rightMargin=dp(right); parent.addView(child,p);
     }
     Button button(String label,boolean primary) {
-        Button b=new Button(this); b.setText(label); b.setTextSize(14); b.setAllCaps(false);
+        Button b=new Button(this); b.setText(AppLocale.tr(this,label)); b.setTextSize(14); b.setAllCaps(false);
         b.setTextColor(new ColorStateList(new int[][]{new int[]{-android.R.attr.state_enabled},new int[]{}},
             new int[]{Color.rgb(135,145,136),primary ? WHITE : GREEN}));
         b.setBackground(shape(primary ? GREEN : Color.rgb(231,237,225),0));
@@ -181,6 +186,13 @@ public final class MainActivity extends Activity  {
         LinearLayout status=card();
         stateTitle=text("Nicht verbunden",19,INK,true); stateDetail=text("Schalte dein Fahrrad ein und starte die Suche.",14,MUTED,false);
         add(status,stateTitle,0); add(status,stateDetail,6); add(page,status,20);
+
+        LinearLayout setup=card();
+        add(setup,text("Schnelleinrichtung",17,INK,true),0);
+        add(setup,text("1. Fahrrad einschalten\n2. QR-Freigabe importieren, falls vorhanden\n3. Fahrrad suchen und auswählen",13,MUTED,false),6);
+        Button setupCheck=button("Bluetooth-Einrichtung prüfen",false); add(setup,setupCheck,10);
+        setupCheck.setOnClickListener(v -> begin(false));
+        add(page,setup,12);
 
         LinearLayout hero=column(); hero.setPadding(dp(22),dp(20),dp(22),dp(20)); hero.setBackground(shape(GREEN,0));
         add(hero,text("AKKUSTAND",11,Color.rgb(209,231,210),true),0);
@@ -267,7 +279,71 @@ public final class MainActivity extends Activity  {
             .setNegativeButton("Abbrechen",null).setPositiveButton("Entfernen",(d,w) -> {
                 demo=false; client.stopScan(); client.disconnect(true); client.forget(); app.shareNotice=""; showShares(); updateLastButton();
             }).show());
-        add(page,text("Ampler Local 0.2.6 · Offline",11,MUTED,false),18);
+        LinearLayout archive=row();
+        Button bikes=button("Meine Räder",false), backup=button("Sicherung",false), restore=button("Wiederherstellen",false);
+        weighted(archive,bikes,6); weighted(archive,backup,6); weighted(archive,restore,0);
+        add(page,archive,8);
+        bikes.setOnClickListener(v -> showBikes());
+        backup.setOnClickListener(v -> pickBackup());
+        restore.setOnClickListener(v -> pickRestore());
+        Button language=button(s("Sprache")+": "+("en".equals(AppLocale.language(this))?"English":"Deutsch"),false);
+        add(page,language,10);
+        language.setOnClickListener(v -> new AlertDialog.Builder(this)
+            .setTitle(s("Sprache"))
+            .setItems(new String[]{getString(R.string.language_system),getString(R.string.language_de),getString(R.string.language_en)},(d,w) -> {
+                String[] values={AppLocale.SYSTEM,AppLocale.GERMAN,AppLocale.ENGLISH};
+                AppLocale.setLanguage(this,values[w]);
+                recreate();
+            }).show());
+        add(page,text("Ampler Local 0.2.7 · Offline",11,MUTED,false),18);
+    }
+    private void showBikes() {
+        java.util.List<String> bikes=app.store.bikes();
+        if(bikes.isEmpty()) { message("Noch kein Fahrradarchiv vorhanden."); return; }
+        String current=app.bike();
+        String[] labels=new String[bikes.size()];
+        for(int i=0;i<bikes.size();i++) {
+            String bike=bikes.get(i);
+            int rides=app.store.rides(bike).size();
+            labels[i]=(bike.equals(current)?"> ":"")+"Rad …"+bike.substring(Math.max(0,bike.length()-6))+" · "+rides+" Fahrten";
+        }
+        new AlertDialog.Builder(this).setTitle("Meine Räder").setItems(labels,null).setPositiveButton("Schließen",null).show();
+    }
+    private void pickBackup() {
+        Intent picker=new Intent(Intent.ACTION_CREATE_DOCUMENT).setType("application/zip").addCategory(Intent.CATEGORY_OPENABLE)
+            .putExtra(Intent.EXTRA_TITLE,"Ampler_Local_Sicherung_"+new SimpleDateFormat("yyyyMMdd_HHmm",Locale.ROOT).format(new Date())+".zip");
+        try { startActivityForResult(picker,BACKUP); } catch(RuntimeException e) { message("Dateiauswahl nicht verfügbar."); }
+    }
+    private void pickRestore() {
+        Intent picker=new Intent(Intent.ACTION_OPEN_DOCUMENT).addCategory(Intent.CATEGORY_OPENABLE).setType("application/zip");
+        try { startActivityForResult(picker,RESTORE); } catch(RuntimeException e) { message("Dateiauswahl nicht verfügbar."); }
+    }
+    private void writeBackup(Uri uri) {
+        new Thread(() -> {
+            try(OutputStream stream=getContentResolver().openOutputStream(uri,"w")) {
+                if(stream==null) throw new IOException("Datei nicht verfügbar");
+                ArchiveBackup.export(this,stream);
+                runOnUiThread(() -> message("Sicherung gespeichert."));
+            } catch(Exception e) {
+                runOnUiThread(() -> message("Sicherung fehlgeschlagen: "+e.getMessage()));
+            }
+        },"Backup").start();
+    }
+    private void restoreBackup(Uri uri) {
+        new Thread(() -> {
+            try(InputStream stream=getContentResolver().openInputStream(uri)) {
+                if(stream==null) throw new IOException("Datei nicht verfügbar");
+                app.store.close();
+                ArchiveBackup.restore(this,stream);
+                app.store=new BikeStore(this);
+                app.store.recoverRides();
+                runOnUiThread(() -> new AlertDialog.Builder(this).setTitle("Wiederherstellung abgeschlossen")
+                    .setMessage("Bitte die App neu starten, damit alle wiederhergestellten Einstellungen geladen werden.")
+                    .setPositiveButton("OK",null).show());
+            } catch(Exception e) {
+                runOnUiThread(() -> message("Wiederherstellung fehlgeschlagen: "+e.getMessage()));
+            }
+        },"Restore").start();
     }
     private void pickShare() {
         Intent picker=new Intent(Intent.ACTION_OPEN_DOCUMENT).addCategory(Intent.CATEGORY_OPENABLE).setType("image/*");
@@ -365,19 +441,19 @@ public final class MainActivity extends Activity  {
     }
     private void clearReadings() {
         readings.clear(); lastReading=0; battery.setText("— %"); batteryBar.setProgress(0);
-        range.setText("Persönliche Reichweite · noch keine Fahrtdaten"); assistZero.setText("Stufe 0");
-        lightOn.setText("An"); lightOff.setText("Aus"); assistOne.setText("Stufe 1"); assistTwo.setText("Stufe 2");
+        range.setText(s("Persönliche Reichweite · noch keine Fahrtdaten")); assistZero.setText(s("Stufe 0"));
+        lightOn.setText(s("An")); lightOff.setText(s("Aus")); assistOne.setText(s("Stufe 1")); assistTwo.setText(s("Stufe 2"));
         String[][] units={{"1565","km/h"},{"1566","km"},{"155c","V"},{"155d","°C"},{"1562","A"},{"1563","W"}};
         for (String[] u:units) metrics.get(u[0]).setText("— " + u[1]);
     }
     public void onState(String title,String detail,boolean ready) {
-        demo=false; stateTitle.setText(title); stateDetail.setText(detail);
+        demo=false; stateTitle.setText(s(title)); stateDetail.setText(s(detail));
         boolean g1=client!=null && client.modernConnected();
         if (!ready && !g1) clearReadings();
-        if (g1) maintenanceStatus.setText("G1 · Die Werkstattfunktionen sind für dieses Profil nicht verfügbar.");
-        else if (!ready) maintenanceStatus.setText("Für die Wartung zuerst das Fahrrad verbinden.");
+        if (g1) maintenanceStatus.setText(s("G1 · Die Werkstattfunktionen sind für dieses Profil nicht verfügbar."));
+        else if (!ready) maintenanceStatus.setText(s("Für die Wartung zuerst das Fahrrad verbinden."));
         else if (!client.maintenanceBusy() && !client.canCalibrate() && !client.canRestart())
-            maintenanceStatus.setText("Controller-Version wird geprüft …");
+            maintenanceStatus.setText(s("Controller-Version wird geprüft …"));
         updateControls(ready); updateLastButton();
         if(rides!=null) rides.sync();
         if(ready || g1) deviceList.removeAllViews();
@@ -400,18 +476,18 @@ public final class MainActivity extends Activity  {
         restartButton.setEnabled(!demo && client!=null && client.canRestart());
         calibrationDoneButton.setVisibility(!demo && enabled && client!=null && client.waitingForCalibrationLed() ? View.VISIBLE : View.GONE);
         if (g1 && !demo) controlsText();
-        else if (!enabled) controlState.setText(demo ? "Demo: Die Steuerung ist deaktiviert." : "Verbinde dein Fahrrad, um Licht und Stufe zu steuern.");
-        else if (busy) controlState.setText("Bluetooth-Vorgang läuft …");
+        else if (!enabled) controlState.setText(demo ? s("Demo: Die Steuerung ist deaktiviert.") : s("Verbinde dein Fahrrad, um Licht und Stufe zu steuern."));
+        else if (busy) controlState.setText(s("Bluetooth-Vorgang läuft …"));
         else controlsText();
     }
     private void controlsText() {
         Double light=readings.get("1555"),assist=readings.get("1556");
         String l=light==null ? "unbekannt" : light==0 ? "aus" : light==1 ? "an" : "Wert " + light.intValue();
         String a=assist==null ? "unbekannt" : assist==0 ? "Motor aus" : assist==6 ? "Kalibrierung" : assist==7 ? "Diagnose zurücksetzen" : assist==9 ? "Neustart" : "Stufe " + assist.intValue();
-        controlState.setText("Licht: " + l + " · Unterstützung: " + a);
-        lightOn.setText(light!=null && light==1 ? "✓ An" : "An"); lightOff.setText(light!=null && light==0 ? "✓ Aus" : "Aus");
-        assistZero.setText(assist!=null && assist==0 ? "✓ Stufe 0" : "Stufe 0");
-        assistOne.setText(assist!=null && assist==1 ? "✓ Stufe 1" : "Stufe 1"); assistTwo.setText(assist!=null && assist==2 ? "✓ Stufe 2" : "Stufe 2");
+        controlState.setText(s("Licht")+": " + s(l) + " · "+s("Unterstützung")+": " + s(a));
+        lightOn.setText(light!=null && light==1 ? "✓ "+s("An") : s("An")); lightOff.setText(light!=null && light==0 ? "✓ "+s("Aus") : s("Aus"));
+        assistZero.setText(assist!=null && assist==0 ? "✓ "+s("Stufe 0") : s("Stufe 0"));
+        assistOne.setText(assist!=null && assist==1 ? "✓ "+s("Stufe 1") : s("Stufe 1")); assistTwo.setText(assist!=null && assist==2 ? "✓ "+s("Stufe 2") : s("Stufe 2"));
     }
     public void onDevices(ArrayList<BleClient.FoundDevice> devices,boolean searching) {
         scanning=searching; scanButton.setText(searching ? "Suche beenden" : "Fahrrad suchen");
@@ -436,8 +512,8 @@ public final class MainActivity extends Activity  {
         switch (id) {
             case "155a":
                 double km=demo?Double.NaN:app.range(value);
-                range.setText(Double.isFinite(km)?String.format(Locale.GERMANY,"Geschätzte Reichweite · %.0f km",km):
-                    "Reichweite · benötigt eine aufgezeichnete Vergleichsfahrt");
+                range.setText(Double.isFinite(km)?String.format(AppLocale.numberLocale(this),"%s · %.0f km",s("Geschätzte Reichweite"),km):
+                    s("Reichweite · benötigt eine aufgezeichnete Vergleichsfahrt"));
                 battery.setText(String.format(Locale.GERMANY,"%.0f %%",value)); batteryBar.setProgress((int)value); return;
             case "1555": case "1556": controlsText(); return;
             case "1565": formatted=String.format(Locale.GERMANY,"%.1f km/h",value); break;
@@ -468,7 +544,7 @@ public final class MainActivity extends Activity  {
         getWindow().clearFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON);
     }
     private void info() {
-        new AlertDialog.Builder(this).setTitle("Ampler Local 0.2.6")
+        new AlertDialog.Builder(this).setTitle("Ampler Local 0.2.7")
             .setMessage("Unabhängige Offline-App für ältere Ampler-Räder. Profile, Werkstattbefunde und Fahrten bleiben auf diesem Handy. Während einer gestarteten Fahrt bleibt Bluetooth auch bei gesperrtem Display verbunden. GPS ist optional. Ohne laufende Fahrt endet die Verbindung beim Verlassen der App.")
             .setPositiveButton("Schließen",null).show();
     }
@@ -482,12 +558,23 @@ public final class MainActivity extends Activity  {
     }
     @Override protected void onActivityResult(int request,int result,Intent data) {
         super.onActivityResult(request,result,data);
+        if(request==BACKUP) {
+            if(result==RESULT_OK && data!=null && data.getData()!=null) writeBackup(data.getData());
+            return;
+        }
+        if(request==RESTORE) {
+            if(result==RESULT_OK && data!=null && data.getData()!=null)
+                new AlertDialog.Builder(this).setTitle("Sicherung wiederherstellen?")
+                    .setMessage("Die vorhandenen lokalen Fahrten, Vorlagen und Einstellungen werden ersetzt.")
+                    .setNegativeButton("Abbrechen",null).setPositiveButton("Wiederherstellen",(d,w) -> restoreBackup(data.getData())).show();
+            return;
+        }
         if (request==PICK_SHARE) {
             if (result==RESULT_OK && data!=null && data.getData()!=null) app.importShare(data.getData());
             return;
         }
         if (request==11 && result==RESULT_OK) begin(pendingLast);
-        if (request==34) { rides.exportResult(result,data); return; }
+        if (request==34 || request==35 || request==36) { rides.exportResult(result,data); return; }
         if(request==12 && result==RESULT_OK && data!=null && data.getData()!=null)
             writeDiagnosis(data.getData(),reportRide,reportSession,reportThrough);
     }

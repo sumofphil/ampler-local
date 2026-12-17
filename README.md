@@ -1,4 +1,8 @@
-# Ampler Local 0.2.6
+# Ampler Local 0.2.7
+
+## Sprachen
+
+Die Oberfläche folgt standardmäßig der Android-Systemsprache. Deutsch und Englisch werden unterstützt; am Seitenende unter **Sprache** lässt sich die App dauerhaft auf eine Sprache festlegen.
 
 Beim Stellar 2021 liest die App über das G1-Profil Akkustand, Kilometerstand, Licht, Unterstützungsstufe und Firmware. Unter **Rad → QR-Freigabe importieren** lässt sich ein Screenshot aus **Share Bike** auswählen. Die App prüft Fahrradkennung, Generation, Format und Ablauf und speichert den Zugangsschlüssel mit dem Android Keystore verschlüsselt. Anschließend **Fahrrad suchen** antippen und das eingeschaltete Rad auswählen. Erst nach passender ausgesendeter Kennung und bestätigter Anmeldung sind Licht und Stufe bedienbar. Jeder Schaltbefehl wird anhand des zurückgelesenen Zustands geprüft. Über **Freigabe entfernen** lässt sich der lokale Eintrag löschen. Die Bildauswahl benötigt weder Kamera- noch allgemeinen Fotozugriff.
 
@@ -66,7 +70,7 @@ python3 tools/build.py
 python3 tools/build.py --offline
 ```
 
-Der Build führt beide JVM-Testsuiten aus, kompiliert Java gegen API 35, erstellt die Ressourcen und DEX-Datei, richtet die APK aus und prüft ihre Signatur. Die Ergebnisse liegen unter `build/Ampler_Local_0.2.6.apk` und `build/SHA256SUMS.txt`.
+Der Build führt beide JVM-Testsuiten aus, kompiliert Java gegen API 35, erstellt die Ressourcen und DEX-Datei, richtet die APK aus und prüft ihre Signatur. Die Ergebnisse liegen unter `build/Ampler_Local_0.2.7.apk` und `build/SHA256SUMS.txt`.
 
 Ein separater Android-Instrumentierungstest steht unter `tests/android/DeviceFlows.java`. Er ist für einen leeren Emulator vorgesehen und erstellt dort Beispieldaten. `python3 tools/build_device_tests.py` erzeugt nach dem App-Build eine eigene Test-APK in `build/device-tests/tests.apk`. Diese Installationsdatei gehört ausschließlich zum Test. Die ausgelieferte App enthält keinen Einspeisepfad für simulierte Fahrdaten des Tests.
 

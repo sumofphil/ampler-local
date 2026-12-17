@@ -1,0 +1,8 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="app_name">Ampler Local</string>
+    <string name="language">Language</string>
+    <string name="language_system">Automatic</string>
+    <string name="language_de">German</string>
+    <string name="language_en">English</string>
+</resources>
