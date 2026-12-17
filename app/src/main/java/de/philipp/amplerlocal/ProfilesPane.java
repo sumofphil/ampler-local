@@ -75,7 +75,7 @@ final class ProfilesPane {
                 a.getSharedPreferences("profilmodule",0).edit().putInt(bike,module).apply();
             }
         }
-        status.setText(b.profileMessage());
+        status.setText(a.s(b.profileMessage()));
         updateButtons();
     }
     private int archiveModule() {
@@ -100,14 +100,14 @@ final class ProfilesPane {
         if(baseline==null || template==null || bike==null) return;
         byte[] expected=baseline.clone(), target=BikeSettings.encode(template,values(),module);
         int m=module; String addr=bike; int[] values=BikeSettings.decode(target,m);
-        new AlertDialog.Builder(a).setTitle("Fahrprofile übertragen?")
+        new AlertDialog.Builder(a).setTitle(a.s("Fahrprofile übertragen?"))
             .setMessage("Normal  "+format(values,0)+"\nBoost    "+format(values,3)+"\n\nDer bisherige Stand wird vor dem Schreiben als Vorlage gesichert.")
             .setNegativeButton("Abbrechen",null).setPositiveButton("Übertragen",(d,w) -> a.client.writeProfiles(addr,m,expected,target)).show();
     }
     private void savePreset() {
         EditText name=new EditText(a); name.setSingleLine(); name.setHint("z. B. Pendeln");
         final byte[] raw=BikeSettings.encode(template,values(),module); final int m=module; String addr=bike;
-        AlertDialog dialog=new AlertDialog.Builder(a).setTitle("Vorlage speichern").setView(name)
+        AlertDialog dialog=new AlertDialog.Builder(a).setTitle(a.s("Vorlage speichern")).setView(name)
             .setNegativeButton("Abbrechen",null).setPositiveButton("Speichern",null).create();
         dialog.setOnShowListener(v -> dialog.getButton(-1).setOnClickListener(b -> {
             String n=name.getText().toString().trim();
@@ -118,7 +118,7 @@ final class ProfilesPane {
                 catch(RuntimeException e) { a.message("Vorlage konnte nicht gespeichert werden."); }
             };
             for(BikeStore.Preset p:a.app.store.presets(addr,m)) if(p.name.equals(n)) {
-                new AlertDialog.Builder(a).setTitle("Vorlage ersetzen?").setMessage(n).setNegativeButton("Abbrechen",null)
+                new AlertDialog.Builder(a).setTitle(a.s("Vorlage ersetzen?")).setMessage(n).setNegativeButton(a.s("Abbrechen"),null)
                     .setPositiveButton("Ersetzen",(d,w) -> store.run()).show(); return;
             }
             store.run();
@@ -129,7 +129,7 @@ final class ProfilesPane {
         List<BikeStore.Preset> presets=a.app.store.presets(bike,m);
         if(presets.isEmpty()) { a.message("Noch keine Vorlage für dieses Fahrrad gespeichert."); return; }
         String addr=bike;
-        new AlertDialog.Builder(a).setTitle("Vorlage in den Editor laden")
+        new AlertDialog.Builder(a).setTitle(a.s("Vorlage in den Editor laden"))
             .setItems(presets.stream().map(p->p.name).toArray(String[]::new),(d,w) -> {
                 if(!addr.equals(a.app.bike()) || (a.client.module()>=0 && m!=a.client.module())) return;
                 setDraft(presets.get(w).raw,m); updateButtons();

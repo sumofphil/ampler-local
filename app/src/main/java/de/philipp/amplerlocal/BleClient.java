@@ -126,7 +126,7 @@ public final class BleClient {
             if (maintenance.restartDispatched()) { finishRestart(false,error); return; }
             if (!recoverBootstrap(error)) fail(error + ". Bitte erneut verbinden.");
         },8000,120);
-        log("Ampler Local 0.2.6 · Android " + Build.VERSION.RELEASE + " (API " + Build.VERSION.SDK_INT + ")");
+        log("Ampler Local 0.2.7 · Android " + Build.VERSION.RELEASE + " (API " + Build.VERSION.SDK_INT + ")");
         log("Lokaler Betrieb · keine Internetberechtigung · kein Konto");
     }
     public boolean available() { return adapter != null; }
